@@ -143,11 +143,27 @@ jobs:
       - run: terraform -chdir=infrastructure/terraform init -backend=false -input=false
       - run: terraform -chdir=infrastructure/terraform validate
       - run: terraform -chdir=infrastructure/terraform test
-      - run: terraform -chdir=infrastructure/cloud_live fmt -check
+      - run: terraform -chdir=infrastructure/cloud_live fmt -check -recursive
       - run: terraform -chdir=infrastructure/cloud_live init -backend=false -input=false
       - run: terraform -chdir=infrastructure/cloud_live validate
+      - name: Test cloud standby, bounded live, and rejection plans with mocked AWS
+        run: |
+          export TF_VAR_live_session="$(python3 - <<'PY'
+          import json
+          from datetime import datetime, timedelta, timezone
+
+          now = datetime.now(timezone.utc)
+          print(json.dumps({
+              "id": "ci-plan",
+              "collect_until": (now + timedelta(minutes=45)).isoformat(timespec="seconds"),
+              "delete_after": (now + timedelta(hours=1)).isoformat(timespec="seconds"),
+          }))
+          PY
+          )"
+          terraform -chdir=infrastructure/cloud_live test
       - run: docker compose config --quiet
-      - run: docker build --target backend -f infrastructure/docker/backend.Dockerfile .
+      - run: docker build --target backend -t sentinel-hosted-ci -f infrastructure/docker/backend.Dockerfile .
+      - run: bash scripts/verify_hosted_start.sh sentinel-hosted-ci
       - run: docker build -f infrastructure/docker/frontend.Dockerfile .
 
   security:
