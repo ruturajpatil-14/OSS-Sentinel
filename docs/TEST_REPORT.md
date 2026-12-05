@@ -59,4 +59,6 @@ After a PyPI wheel download timed out, a fresh `make demo` build installed 66 ha
 
 Ruff lint and format checks passed on the source tree. Terraform formatting passed, and HashiCorp-signed provider checksums were captured for Linux on x86-64 and Arm64. The frontend TypeScript check passed. The shell scripts, Pages builder, and JSON and YAML configuration passed static parsing.
 
-The new regression cases cover Kinesis delivery deduplication and quarantine, npm lockfile dependency paths and persisted Groq quotas. Their runtime execution is pending a GitHub Actions run. No public service was deployed, no AWS plan was applied, and the Databricks round trip and cleanup remain unverified. The [cloud tracker](../IMPLEMENTATION_STATUS.md) lists account and rollout blockers.
+The first GitHub Actions run passed the Python, frontend, Playwright and infrastructure jobs. The security audit identified a vulnerable `semver` pin. The dependency now uses the patched 3.1.3 release in the runtime, development and analytics lockfiles. The workflow records the final result for each commit.
+
+The regression cases cover Kinesis delivery deduplication and quarantine, npm lockfile dependency paths and persisted Groq quotas. Public application hosting, the Databricks round trip and AWS cleanup verification remain pending. The [cloud tracker](../IMPLEMENTATION_STATUS.md) lists account and rollout blockers.

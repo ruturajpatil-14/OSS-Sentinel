@@ -8,7 +8,7 @@
    The live plan needs at least three reservable Lambda concurrency units beyond the AWS unreserved allowance. Check the account quota before applying. [Lambda reserved concurrency](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html)
 4. Keep Terraform state and binary plans in an approved restricted workspace. Retain an encrypted cloud backup of state, or initialize an approved remote state backend before applying. Plan files can contain sensitive values.
 
-GitHub selection and authorized push, connected cloud accounts, account-specific Databricks Files API permission and approval of the AWS plan are pending. New cloud checks use Actions and Codespaces.
+The public GitHub repository is connected and Quality checks run on push. Cloud accounts, account-specific Databricks Files API permission and approval of the AWS plan are pending. Use Codespaces for development and Actions for runtime checks.
 
 ## Application
 

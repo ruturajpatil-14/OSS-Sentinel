@@ -24,7 +24,7 @@ The 5 December 2026 cloud brief extends the previously verified local applicatio
 | 17. Observability | IN_PROGRESS | Structured lifecycle logs and managed service metrics. Cross-service traces and dashboard integration remain open. |
 | 18. Security | IN_PROGRESS | Scoped AWS permissions, identity checks, collision handling, TLS and private data paths. Hosted security and failure exercises remain open. |
 | 19. Testing | IN_PROGRESS | The Actions workflow includes cloud additions and focused regression coverage. Hosted results remain pending. |
-| 20. CI/CD | BLOCKED | Actions config is committed locally. The connected GitHub account returned no accessible matching repository. |
+| 20. CI/CD | IN_PROGRESS | The public GitHub repository is connected and the Quality workflow runs on push. Deployment automation and service credentials remain pending. |
 | 21. Public deployment | BLOCKED | Public hosting and Databricks accounts are unverified. AWS requires reauthentication and exact-plan approval. |
 | 22. Benchmarks | NOT_STARTED | Cloud event latency, capacity, cost and recovery measurements require a real run. |
 | 23. Documentation | IN_PROGRESS | Cloud design, first rollout, dependency plan and estimate are recorded. Final URLs, data results and the reconciled charge report remain pending. |
