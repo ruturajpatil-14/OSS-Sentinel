@@ -52,8 +52,8 @@ docker run --detach --name "$service" --network "$network" --publish 127.0.0.1::
   "$image" bash infrastructure/docker/render-start.sh > /dev/null
 
 api="http://$(docker port "$service" 10000/tcp)/api/v1"
-curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
-  "$api/ready" > "$fixture/ready.json"
+curl --fail --silent --show-error --retry 45 --retry-delay 1 --retry-all-errors \
+  --retry-max-time 90 --max-time 4 --output "$fixture/ready.json" "$api/ready"
 python3 - "$fixture/ready.json" <<'PY'
 import json
 import sys
