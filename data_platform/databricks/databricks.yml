@@ -1,0 +1,37 @@
+bundle:
+  name: oss-sentinel
+
+variables:
+  catalog:
+    description: Existing catalog in the Free Edition workspace
+    default: workspace
+  schema:
+    description: Sentinel-managed schema
+    default: oss_sentinel
+
+resources:
+  jobs:
+    sentinel_session:
+      name: OSS Sentinel bounded session
+      max_concurrent_runs: 1
+      timeout_seconds: 1800
+      tasks:
+        - task_key: lakehouse
+          notebook_task:
+            notebook_path: ./01_lakehouse.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              bootstrap_only: "false"
+        - task_key: train_export
+          depends_on:
+            - task_key: lakehouse
+          notebook_task:
+            notebook_path: ./02_train_export.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+
+targets:
+  free:
+    default: true

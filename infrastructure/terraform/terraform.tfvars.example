@@ -1,0 +1,9 @@
+region = "us-east-1"
+environment = "dev"
+certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/REPLACE"
+api_hostname = "api.example.com"
+db_url_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:sentinel-app-REPLACE"
+db_migration_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:sentinel-migration-REPLACE"
+alert_email = "operations@example.com"
+image_uri = ""
+enable_services = false

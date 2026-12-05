@@ -1,297 +1,106 @@
 # OSS Sentinel
 
-> AI-Powered Open Source Supply Chain Risk Intelligence Platform
+A supply-chain radar for open-source software. OSS Sentinel ingests package and repository metadata, matches exact versions against public advisories, ranks behavioral signals, and routes relevant evidence to analysts. The dashboard shows source coverage and distinguishes public observations, demo fixtures, and historical replay.
 
-## Overview
+## Cloud deployment
 
-OSS Sentinel is a Big Data, Machine Learning, and AI-powered platform that monitors open-source software ecosystems, detects suspicious package behavior, and automatically investigates potential supply-chain security threats.
+The cloud rollout uses GitHub Codespaces and Actions, Cloudflare Pages, Render Free, Neon, Databricks Free Edition and a time-limited AWS session. Start with the [cloud implementation tracker](IMPLEMENTATION_STATUS.md), [rollout instructions](docs/deployment/prerequisites.md) and [gross cost estimate](docs/deployment/cost-estimate.md).
 
-Modern applications rely heavily on open-source dependencies from ecosystems such as GitHub, npm, and PyPI. A single compromised package can impact thousands of organizations worldwide. OSS Sentinel aims to identify potential risks before they become publicly disclosed vulnerabilities.
+## Get started locally
 
----
+Install Docker Engine or Docker Desktop with Compose v2. From the repository root run:
 
-## Problem Statement
-
-Most existing dependency security tools focus on known vulnerabilities (CVEs). However, many attacks are discovered only after malicious code has already been distributed.
-
-Examples include:
-
-- Compromised maintainer accounts
-- Malicious dependency updates
-- Dependency confusion attacks
-- Suspicious code injections
-- Supply-chain compromises
-
-OSS Sentinel provides proactive risk detection through behavioral analysis, machine learning, and AI-powered investigations.
-
----
-
-## Objectives
-
-- Monitor open-source ecosystems at scale
-- Detect anomalous package behavior
-- Generate package risk scores
-- Automate security investigations using AI agents
-- Provide explainable security reports
-- Build an end-to-end Big Data + AI platform
-
----
-
-## Key Features
-
-### Risk Scoring
-
-Evaluate package risk based on:
-
-- Commit activity patterns
-- Maintainer changes
-- Dependency modifications
-- Repository health metrics
-- Historical vulnerability data
-
-### Anomaly Detection
-
-Identify suspicious behavior such as:
-
-- Sudden spikes in commits
-- Unusual contributor activity
-- Unexpected dependency changes
-- Suspicious release patterns
-
-### AI-Powered Investigation
-
-AI agents automatically:
-
-1. Gather evidence
-2. Analyze package activity
-3. Review advisories
-4. Assess risk
-5. Generate investigation reports
-
-### Semantic Search
-
-Natural language search capabilities:
-
-- "Why is package X risky?"
-- "Show recent suspicious activity in package Y"
-- "What vulnerabilities affect package Z?"
-
-### Dependency Analysis
-
-Analyze:
-
-- requirements.txt
-- package.json
-- lock files
-
-and generate dependency risk assessments.
-
-### Interactive Dashboard
-
-Visualize:
-
-- Risk scores
-- Security alerts
-- Investigation reports
-- Ecosystem trends
-
----
-
-## Architecture
-
-```text
-GitHub / npm / PyPI Events
-            │
-            ▼
-     Data Ingestion Layer
-            │
-            ▼
-       Apache Spark
-            │
-            ▼
-        Delta Lake
-   (Bronze → Silver → Gold)
-            │
-            ▼
-    Feature Engineering
-            │
-            ▼
-   Machine Learning Models
-            │
-            ▼
-      Risk Scoring Engine
-            │
-            ▼
-          pgvector
-            │
-            ▼
-      LangGraph Agents
-            │
-            ▼
-         FastAPI
-            │
-            ▼
-      React Dashboard
+```sh
+make demo
 ```
 
----
+Open [the dashboard](http://127.0.0.1:8080). Register a local viewer to browse evidence and scan manifests. Provision an analyst to approve investigations and acknowledge alerts:
 
-## Technology Stack
-
-### Data Engineering
-
-- Apache Spark
-- Delta Lake
-- PostgreSQL
-- pgvector
-
-### Machine Learning
-
-- Scikit-Learn
-- XGBoost
-- MLflow
-
-### AI & GenAI
-
-- LangGraph
-- Retrieval-Augmented Generation (RAG)
-- Large Language Models (LLMs)
-
-### Backend
-
-- FastAPI
-- Python
-
-### Frontend
-
-- React
-
-### Cloud & Infrastructure
-
-- AWS
-- Docker
-- GitHub Actions
-
----
-
-## Project Structure
-
-```text
-oss-sentinel/
-│
-├── frontend/
-│   └── React Application
-│
-├── backend/
-│   └── FastAPI Services
-│
-├── data-engineering/
-│   └── Spark & Delta Pipelines
-│
-├── ml/
-│   └── Training & Evaluation
-│
-├── genai/
-│   └── RAG & Embeddings
-│
-├── agents/
-│   └── LangGraph Agents
-│
-├── infrastructure/
-│   └── AWS & Docker Configs
-│
-├── mlops/
-│   └── MLflow & CI/CD
-│
-├── tests/
-│
-└── docs/
+```sh
+read -rs "SENTINEL_USER_PASSWORD?Analyst password: "
+export SENTINEL_USER_PASSWORD
+make user EMAIL=analyst@local.test
+unset SENTINEL_USER_PASSWORD
 ```
 
----
+Use at least 12 characters. The `read` example uses zsh. The analyst may sign in on the same dashboard. The lightweight profile runs PostgreSQL with pgvector, a migration task, the API, a worker, and the frontend. `make status` lists the services. `make down` stops them and retains their data.
 
-## Development Roadmap
+### Start without Docker
 
-### Phase 1 — MVP
+Install Python 3.11+ and Node 22. Run `make setup` followed by `./scripts/native_demo.sh`. Open [the native demo](http://127.0.0.1:5173). The script defaults to a local SQLite fixture store and launches the real API, queue and frontend. For analyst access, export `SENTINEL_USER_PASSWORD` and optionally `SENTINEL_USER_EMAIL` before launching. A PostgreSQL URL can be supplied through `DATABASE_URL`; initialize graph checkpoints separately with `python -m backend.app.cli checkpoint-init` and set `GRAPH_CHECKPOINTS=true` when using that mode. The script expects available ports 8000 and 5173.
 
-- Data ingestion
-- Basic risk scoring
-- PostgreSQL integration
-- FastAPI backend
+### Collect public data and train a model
 
-### Phase 2 — Data Engineering
+```sh
+make up
+make ingest PACKAGES='express react lodash minimist@0.0.8 yaml fastify axios dayjs zod'
+make index
+make features
+make train
+make score MODEL_VERSION=1
+```
 
-- Spark processing pipelines
-- Delta Lake architecture
-- Feature engineering
+Open [MLflow](http://127.0.0.1:5000) after `make features`. If the port is occupied, set `SENTINEL_MLFLOW_PORT` and open the configured port. The `minimist` example deliberately inspects a historical version with published advisories. Ingest chooses the registry's latest version when no version is supplied. Start with a small explicit list and check source failures in **System health**. The curated default includes 18 npm packages. Larger lists enable the 100, 1,000, 10,000 or 50,000 package limits under the demo, development, research and large profiles.
 
-### Phase 3 — Machine Learning
+For a verified local provider, run Ollama, pull a chat model and `all-minilm:l6-v2`, then configure the runtime and rebuild the index. Keep the indexed model's digest in the revision setting so embeddings from different models stay separate.
 
-- Isolation Forest
-- XGBoost
-- MLflow integration
+```sh
+export LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:0.5b
+export OLLAMA_EMBED_MODEL=all-minilm:l6-v2 OLLAMA_EMBED_REVISION=1b226e2802db
+make up
+make index
+docker compose exec -T api python -m knowledge.evaluation
+```
 
-### Phase 4 — RAG
+`OLLAMA_URL` defaults to the Docker host on port 11434 in Compose and loopback in the native runtime. Semantic search can fall back to lexical results if the local endpoint is unavailable.
 
-- Embeddings
-- Vector search
-- Semantic package analysis
+The analytics profile uses Java and the locked Spark 4.0.1 and Delta 4.0.1 runtime. For an existing native Spark installation, run local jobs with `env -u SPARK_HOME -u HADOOP_CONF_DIR` when those variables point to another stack. As a starting allocation, reserve 4 GiB for the lightweight profile and 8 GiB for the analytics profile. Verification measured input and Delta sizes, not peak RAM.
 
-### Phase 5 — AI Agents
+### Walk through an investigation
 
-- Research Agent
-- Risk Agent
-- Report Agent
-- Monitoring Agent
+1. Search for a monitored package and inspect its assessment, release history and advisories.
+2. Ask the assistant for advisory evidence. With no provider configured, it returns cited excerpts and the current score independently.
+3. Start or open an investigation as an analyst and inspect its execution milestones.
+4. Add review notes and approve or dismiss the report. Acknowledge a related alert from the Alerts center.
+5. Upload `datasets/fixtures/package.json` in the scanner. It contains one exact version and one unresolved version range. Use **Compare versions** to check two exact versions.
+6. Inspect the registered anomaly model in MLflow and review measured ingestion results in **System health**.
 
-### Phase 6 — Cloud Deployment
+### Additional collection and streaming
 
-- AWS deployment
-- CI/CD pipelines
-- Monitoring & Observability
+```sh
+docker compose --profile real-data run --rm ingest python -m backend.app.cli ingest \
+  --ecosystem PyPI packaging httpx fastapi
+docker compose --profile real-data run --rm ingest python -m backend.app.cli ingest \
+  --nvd --artifacts --dependency-advisories minimist@0.0.8
+docker compose --profile streaming up -d redpanda
+docker compose --profile streaming exec redpanda rpk topic create sentinel-observations
+docker compose --profile streaming run --rm streaming python -m data_platform.streaming \
+  publish .state/events/BATCH_FILE.jsonl
+docker compose --profile streaming run --rm streaming python -m data_platform.streaming consume --once --features
+```
 
----
+Repeated collection uses `--poll-interval` with a bounded list. GH Archive collection accepts a UTC-aligned range up to 24 hours and an explicit repository allowlist. Kafka or Kinesis publish takes landed observation records with a separate replay switch. Kinesis consumers can use `land-kinesis` to write records for the Spark batch pipeline. Redpanda and object storage use optional Compose profiles. Set `SENTINEL_STREAM_SCORE_VERSION=champion` while MLflow is running to score public Spark batches against the promoted model. The serving database needs the corresponding package versions already ingested through the collector. The local default writes Delta to the shared filesystem. MinIO requires a precreated bucket and the Spark-compatible Hadoop S3A connector.
 
-## Why OSS Sentinel?
+### Configuration
 
-OSS Sentinel combines multiple high-demand disciplines into a single project:
+| Variable | Use |
+| --- | --- |
+| `DATABASE_URL`, `POSTGRES_PASSWORD` | Runtime SQLAlchemy DSN and the Compose development password |
+| `ALLOW_REGISTRATION`, `SENTINEL_USER_PASSWORD` | Viewer enrollment and one-shot analyst provisioning |
+| `GITHUB_TOKEN`, `NVD_API_KEY` | Optional source credentials for higher rate limits |
+| `SENTINEL_SCAN_REMOTE`, `SENTINEL_GITHUB_ENRICHMENT` | Public scan lookup toggle and optional GitHub releases/contributors collection |
+| `LLM_PROVIDER`, `LLM_MODEL` | Set provider to `openai`, `anthropic`, `bedrock` or `ollama` and supply its model identifier |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL`, `AWS_REGION` | Provider-specific settings. Bedrock uses the available AWS credential chain |
+| `LLM_PRICE_INPUT_PER_MILLION`, `LLM_PRICE_OUTPUT_PER_MILLION` | Optional USD rates for structured cost estimates |
+| `OLLAMA_EMBED_MODEL`, `OLLAMA_EMBED_REVISION` | Optional Ollama 384-dimensional embedding model and digest |
+| `SENTINEL_RATE_LIMIT_STORE`, `SENTINEL_RATE_LIMIT_SECRET` | Select a shared database-backed rate window and an optional shared host-key secret |
+| `SENTENCE_MODEL_PATH`, `SENTENCE_MODEL_REVISION` | Optional local 384-dimensional Sentence Transformers model. Install the encoder separately in the indexing environment |
+| `SENTINEL_EVENTS`, `SENTINEL_LAKE`, `MLFLOW_TRACKING_URI` | Locations for source observations, Delta tables and MLflow tracking |
+| `GRAPH_CHECKPOINTS`, `CORS_ORIGINS`, `RISK_POLICY` | Durable PostgreSQL graph storage, allowed browser origins and JSON rule overrides |
+| `SENTINEL_SPARK_JARS`, `KAFKA_BOOTSTRAP_SERVERS`, `KINESIS_STREAM` | Optional analytics and streaming settings |
 
-- Big Data Engineering
-- Data Lake Architecture
-- Machine Learning
-- MLOps
-- Generative AI
-- AI Agents
-- Cybersecurity Analytics
-- Cloud Computing
+See [API and uploads](docs/API.md), [architecture](docs/ARCHITECTURE.md), [data dictionary](docs/DATA_DICTIONARY.md), [risk model](docs/MODEL_CARD.md), [security](docs/SECURITY.md), [AWS deployment](docs/DEPLOYMENT.md), [verification](docs/TEST_REPORT.md), and [implementation status](docs/IMPLEMENTATION_STATUS.md).
 
-The goal is to create a real-world platform capable of detecting and investigating open-source supply-chain risks while demonstrating modern data and AI engineering skills.
+For a service that fails readiness, check that the migration has finished and that the database URL points to the intended service. A GitHub rate limit or unavailable advisory source is visible in the package's source coverage. Check worker liveness and job state if a scan or investigation remains queued.
 
----
-
-## Future Enhancements
-
-- Real-time streaming analytics
-- Knowledge graph integration
-- Slack and Teams notifications
-- Multi-tenant architecture
-- Advanced threat intelligence
-- Automated compliance reporting
-
----
-
-## Status
-
-🚧 Under Development
-
-OSS Sentinel is currently being developed as a portfolio project focused on Big Data, Machine Learning, Generative AI, and Cybersecurity.
-
----
-
-## Author
-
-**OSS Sentinel**
-
-Building at the intersection of:
-
-**Big Data • Machine Learning • Generative AI • Cybersecurity • Cloud Computing**
+If a package download times out during the Docker build, rerun `make demo`. The build retries downloads and reuses completed Python downloads from its build cache.

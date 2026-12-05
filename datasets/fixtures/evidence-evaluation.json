@@ -1,0 +1,7 @@
+[
+  {"id": "advisory", "package": "@sentinel-fixture/quartz-parser", "question": "What is the advisory text for this package?", "expected": ["DEMO-2026-000"]},
+  {"id": "advisory-paraphrase", "package": "@sentinel-fixture/cedar-http", "question": "Show the security notice used in the demonstration.", "expected": ["DEMO-2026-001"]},
+  {"id": "advisory-id", "package": "@sentinel-fixture/lumen-cache", "question": "DEMO-2026-006", "expected": ["DEMO-2026-006"]},
+  {"id": "package-metadata", "package": "@sentinel-fixture/velvet-config", "question": "How is the velvet config dependency described in the demo?", "expected": ["registry"]},
+  {"id": "no-pre-observation-evidence", "package": "@sentinel-fixture/quartz-parser", "question": "What advisory evidence was available before 2020?", "before": "2020-01-01T00:00:00Z", "expected": []}
+]

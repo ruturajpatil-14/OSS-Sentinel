@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: oss-sentinel-api
+    runtime: docker
+    plan: free
+    autoDeployTrigger: "off"
+    dockerfilePath: ./infrastructure/docker/backend.Dockerfile
+    dockerContext: .
+    dockerCommand: bash infrastructure/docker/render-start.sh
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SENTINEL_RATE_LIMIT_SECRET
+        generateValue: true
+      - key: SENTINEL_RATE_LIMIT_STORE
+        value: database
+      - key: ALLOW_REGISTRATION
+        value: "false"
+      - key: GRAPH_CHECKPOINTS
+        value: "true"
+      - key: SENTINEL_SCAN_REMOTE
+        value: "false"
+      - key: SENTINEL_WORKER_IDLE_SECONDS
+        value: "15"

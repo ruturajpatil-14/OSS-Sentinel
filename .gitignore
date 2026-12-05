@@ -1,0 +1,61 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build
+dist/
+build/
+.next/
+
+# IDE
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
+
+# ML
+mlruns/
+*.pkl
+*.joblib
+
+# Data
+data/
+*.csv
+*.parquet
+
+# Docker
+docker-compose.override.yml
+
+.state/
+.ruff_cache/
+.sparkStaging/
+spark-warehouse/
+playwright-report/
+test-results/
+.terraform/
+*.tfstate*
+*.tfplan
+.databricks/
+
+infrastructure/terraform/*.tfvars
+infrastructure/terraform/*.tfvars.json
+infrastructure/terraform/crash.log

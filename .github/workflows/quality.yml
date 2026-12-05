@@ -1,0 +1,168 @@
+name: Quality
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy --follow-imports=silent backend/app/security.py backend/app/scanning.py ingestion/sources.py knowledge/providers.py
+      - run: pytest -m 'not integration and not live'
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: Build the Cloudflare Pages bundle
+        run: node scripts/build-pages.mjs
+        env:
+          VITE_API_ORIGIN: https://sentinel-api.example.invalid
+      - run: npm audit --audit-level=high
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel-ci
+          POSTGRES_DB: sentinel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://sentinel:sentinel-ci@127.0.0.1:5432/sentinel
+      SENTINEL_TEST_POSTGRES: postgresql+psycopg://sentinel:sentinel-ci@127.0.0.1:5432/sentinel
+      SENTINEL_USER_PASSWORD: ci-fixture-password-only
+      SENTINEL_TEST_PASSWORD: ci-fixture-password-only
+      GRAPH_CHECKPOINTS: "true"
+      SENTINEL_SCAN_REMOTE: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - run: |
+          alembic upgrade head
+          python -m backend.app.cli checkpoint-init
+          python scripts/create_fixtures.py
+          python -m backend.app.cli ingest --fixture .state/fixtures.json
+          python -m backend.app.cli index
+          python -m backend.app.cli user analyst@local.test
+          pytest -m integration tests/test_postgres.py
+      - run: npm --prefix frontend ci
+      - run: cd frontend && npx playwright install --with-deps chromium
+      - name: Exercise dashboard against the real API and worker
+        run: |
+          uvicorn backend.app.main:app --port 8000 > api.log 2>&1 &
+          python -m backend.app.worker > worker.log 2>&1 &
+          npm --prefix frontend run dev -- --port 5173 --strictPort > frontend.log 2>&1 &
+          curl --retry 25 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8000/ready
+          curl --retry 25 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:5173/ --output /dev/null
+          npm --prefix frontend run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-diagnostics
+          path: |
+            api.log
+            worker.log
+            frontend.log
+            frontend/test-results
+
+  analytics:
+    runs-on: ubuntu-latest
+    env:
+      SPARK_LOCAL_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-analytics.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: pip install --require-hashes -r requirements-analytics.txt
+      - run: |
+          mkdir -p .state
+          export DATABASE_URL="sqlite:///$PWD/.state/analytics.db"
+          alembic upgrade head
+          python scripts/create_fixtures.py
+          python -m backend.app.cli ingest --fixture .state/fixtures.json
+          python -m data_platform.lake
+          python -m ml_engine.training train --mode fixture
+          python -m ml_engine.training score --mode fixture --version 1
+          python -m ml_engine.replay --lake .state/lake
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.15.2"
+      - run: terraform -chdir=infrastructure/terraform fmt -check
+      - run: terraform -chdir=infrastructure/terraform init -backend=false -input=false
+      - run: terraform -chdir=infrastructure/terraform validate
+      - run: terraform -chdir=infrastructure/terraform test
+      - run: terraform -chdir=infrastructure/cloud_live fmt -check
+      - run: terraform -chdir=infrastructure/cloud_live init -backend=false -input=false
+      - run: terraform -chdir=infrastructure/cloud_live validate
+      - run: docker compose config --quiet
+      - run: docker build --target backend -f infrastructure/docker/backend.Dockerfile .
+      - run: docker build -f infrastructure/docker/frontend.Dockerfile .
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install pip-audit==2.10.0
+      - run: pip-audit --require-hashes --no-deps -r requirements.txt
+      - run: pip-audit --require-hashes --no-deps -r requirements-analytics.txt
+      - name: Scan committed history for secrets
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/repository:ro" ghcr.io/gitleaks/gitleaks:v8.30.0 git /repository --redact --no-banner

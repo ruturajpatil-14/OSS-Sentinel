@@ -1,0 +1,135 @@
+name: oss-sentinel
+x-app: &app
+  build:
+    context: .
+    dockerfile: infrastructure/docker/backend.Dockerfile
+    target: backend
+  environment: &runtime
+    DATABASE_URL: postgresql+psycopg://sentinel:${POSTGRES_PASSWORD:-sentinel-local-only}@postgres:5432/sentinel
+    GRAPH_CHECKPOINTS: "true"
+    SENTINEL_SCAN_REMOTE: ${SENTINEL_SCAN_REMOTE:-true}
+    ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+    SENTINEL_RATE_LIMIT_STORE: ${SENTINEL_RATE_LIMIT_STORE:-database}
+    SENTINEL_RATE_LIMIT_SECRET: ${SENTINEL_RATE_LIMIT_SECRET:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LLM_PRICE_INPUT_PER_MILLION: ${LLM_PRICE_INPUT_PER_MILLION:-}
+    LLM_PRICE_OUTPUT_PER_MILLION: ${LLM_PRICE_OUTPUT_PER_MILLION:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    NVD_API_KEY: ${NVD_API_KEY:-}
+    OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+    OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-}
+    OLLAMA_EMBED_REVISION: ${OLLAMA_EMBED_REVISION:-}
+  volumes:
+    - runtime-state:/app/.state
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    environment:
+      POSTGRES_DB: sentinel
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinel-local-only}
+    ports: ["127.0.0.1:${SENTINEL_DB_PORT:-55432}:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  migrate:
+    <<: *app
+    command: ["sh", "-c", "alembic upgrade head && python -m backend.app.cli checkpoint-init"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${SENTINEL_API_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready',timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+  worker:
+    <<: *app
+    command: ["python", "-m", "backend.app.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+  frontend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/frontend.Dockerfile
+    ports: ["127.0.0.1:${SENTINEL_WEB_PORT:-8080}:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+  ingest:
+    <<: *app
+    profiles: [real-data]
+    command: ["python", "-m", "backend.app.cli", "ingest"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  spark:
+    <<: *app
+    profiles: [analytics]
+    build: &analytics
+      context: .
+      dockerfile: infrastructure/docker/backend.Dockerfile
+      target: analytics
+    command: ["python", "-m", "data_platform.lake"]
+    environment: &analytics-runtime
+      <<: *runtime
+      SPARK_LOCAL_IP: 127.0.0.1
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      mlflow: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+  mlflow:
+    <<: *app
+    profiles: [analytics]
+    build: *analytics
+    command: ["mlflow", "server", "--backend-store-uri", "sqlite:////app/.state/mlflow.db", "--artifacts-destination", "/app/.state/mlartifacts", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--allowed-hosts", "mlflow,mlflow:5000,localhost,127.0.0.1"]
+    ports: ["127.0.0.1:${SENTINEL_MLFLOW_PORT:-5000}:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health',timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 20
+  minio:
+    image: chainguard/minio@sha256:37919418497f2f8ac6ef5c18760fcd01d1c8f2d17d36723fae0cb2fae67d8093
+    profiles: [object-storage]
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-sentinellocal}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-sentinel-minio-local}
+    volumes:
+      - object-data:/data
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.2.7
+    profiles: [streaming]
+    command: ["redpanda", "start", "--mode", "dev-container", "--smp", "1", "--kafka-addr", "internal://0.0.0.0:9092,external://0.0.0.0:19092", "--advertise-kafka-addr", "internal://redpanda:9092,external://localhost:19092"]
+    ports: ["127.0.0.1:19092:19092"]
+    volumes:
+      - stream-data:/var/lib/redpanda/data
+  streaming:
+    <<: *app
+    profiles: [streaming]
+    build: *analytics
+    command: ["python", "-m", "data_platform.streaming", "consume"]
+    environment:
+      <<: *analytics-runtime
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      SENTINEL_STREAM_SCORE_VERSION: ${SENTINEL_STREAM_SCORE_VERSION:-}
+      SENTINEL_SPARK_PACKAGES: org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.1
+    depends_on:
+      redpanda: {condition: service_started}
+      migrate: {condition: service_completed_successfully}
+volumes:
+  postgres-data:
+  runtime-state:
+  object-data:
+  stream-data:

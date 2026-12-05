@@ -1,0 +1,25 @@
+[
+  {
+    "id": "event-stream",
+    "purl": "pkg:npm/event-stream",
+    "disclosure_day": "2018-11-26",
+    "source": "https://github.com/advisories/GHSA-mh6f-8j2x-4483",
+    "repository": "dominictarr/event-stream",
+    "research_before": "2018-11-20T21:26:01Z",
+    "earliest_related_discussion": "https://github.com/dominictarr/event-stream/issues/116"
+  },
+  {
+    "id": "ua-parser-js",
+    "purl": "pkg:npm/ua-parser-js",
+    "disclosure_day": "2021-10-22",
+    "source": "https://github.com/advisories/GHSA-pjwm-rvh2-c87w",
+    "repository": "faisalman/ua-parser-js"
+  },
+  {
+    "id": "xz-utils",
+    "purl": "pkg:generic/xz",
+    "disclosure_day": "2024-03-29",
+    "source": "https://nvd.nist.gov/vuln/detail/CVE-2024-3094",
+    "repository": "tukaani-project/xz"
+  }
+]

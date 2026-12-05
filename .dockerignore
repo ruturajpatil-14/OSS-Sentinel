@@ -1,0 +1,17 @@
+.git
+.venv
+.env
+.env.*
+.state
+**/__pycache__
+**/node_modules
+**/dist
+**/.terraform
+**/.databricks
+**/*.tfstate*
+**/*.tfvars*
+**/*.tfplan
+**/crash.log
+mlruns
+**/test-results
+**/playwright-report
