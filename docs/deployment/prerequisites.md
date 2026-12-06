@@ -2,24 +2,24 @@
 
 ## Accounts and access
 
-1. Pick the owner-approved private GitHub repository and grant access. Confirm Codespaces and Actions quotas and configure GitHub to block spending beyond the included quota. Start with a two-core Codespace. Stop it when idle and delete it after exporting user-owned work. [Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
-2. Connect approved Free Edition accounts for Databricks, Neon, Render, Cloudflare and optionally Groq. Store database credentials, OAuth tokens and API keys in the relevant host's secret settings.
+1. Use the owner-approved public OSS-Sentinel GitHub repository. Confirm Codespaces and Actions quotas and configure GitHub to block spending beyond the included quota. Start with a two-core Codespace and stop it when idle. [Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+2. Use the approved Cloudflare, Railway, Neon, Databricks and Groq accounts. Keep credentials in the relevant host's protected settings.
 3. Reauthenticate AWS. Verify the billing account, remaining eligible credits, expiry and exclusions, the selected region, and gross spend. Set the operator email for budget notices and record the approval. Cloud account IDs and spending evidence belong in the private operator record.
    The live plan needs at least three reservable Lambda concurrency units beyond the AWS unreserved allowance. Check the account quota before applying. [Lambda reserved concurrency](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html)
 4. Keep Terraform state and binary plans in an approved restricted workspace. Retain an encrypted cloud backup of state, or initialize an approved remote state backend before applying. Plan files can contain sensitive values.
 
-The public GitHub repository is connected and Quality checks run on push. Cloud accounts, account-specific Databricks Files API permission and approval of the AWS plan are pending. Use Codespaces for development and Actions for runtime checks.
+The Quality workflow runs on GitHub pushes. The Databricks Files API accepted a checksum-verified public sample. The AWS account still requires Kinesis eligibility and exact-plan approval.
 
 ## Application
 
-1. Create a Neon Free project and obtain a direct PostgreSQL connection URL. For the API and the operator's Codespace, set `DATABASE_URL` to `postgresql+psycopg` with `sslmode=verify-full&sslrootcert=system` and the Neon hostname. Preserve existing secure query parameters and URL encoding. Use a migration-capable role for the initial deployment.
-2. Provision the Render web service from `render.yaml` and verify its **Free** plan. Configure `DATABASE_URL`, and set `CORS_ORIGINS` to the exact Cloudflare Pages HTTPS origin. Render starts the bounded web and worker processes after migration and LangGraph checkpoint setup.
-3. Create the Pages project using the connected repository. Set root directory `frontend`, build command `npm ci && node scripts/build-pages.mjs`, output directory `dist`, Node version `22`, and `VITE_API_ORIGIN` to the exact Render HTTPS origin. Confirm the CSP allows that origin and a deep link returns the SPA. [Cloudflare Pages serving behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
-4. To create the first analyst on Render Free, set `SENTINEL_BOOTSTRAP_ANALYST_EMAIL` and a `SENTINEL_USER_PASSWORD` of 12–128 characters in the service's protected environment. Startup creates the analyst after the migrations. Repeated starts preserve that email's existing password, role and sessions. Remove both temporary values from the Render environment after verifying login. An operator with secure database access may also use `.venv/bin/python -m backend.app.cli user <email>` from the authorized Codespace. The CLI command resets an existing user's password and revokes its sessions.
-5. Set `LLM_PROVIDER=groq`, `GROQ_API_KEY` and `LLM_MODEL` only after verifying the model is available to the Free account. The default request and reserved-token limits are 20 and 120,000 per UTC day. The database records reservations across restarts. Free plan model and usage limits apply independently. Bedrock stays off.
-6. Verify the public frontend, `/api/v1/ready`, registration restrictions, cross-origin API calls, authenticated SSE, worker recovery, analyst review and a manifest scan. The Free service may idle and restart. Keep-alive traffic is unnecessary. [Render Free](https://render.com/docs/free)
+1. Neon Free hosts the production database on Alembic `0005` with pgvector. Seal `DATABASE_URL` with the direct Neon endpoint, `postgresql+psycopg` and `sslmode=verify-full&sslrootcert=system`. The container explicitly uses its OS CA bundle. Preserve secure query parameters and URL encoding.
+2. Railway hosts the API and worker. The **Deploy API to Railway** workflow deploys from `main` using the repository's production-scoped secret. The service readiness check is [the public readiness endpoint](https://oss-sentinel-api-production.up.railway.app/api/v1/ready). Render required card verification during setup. Railway's card-free trial and recurring Free plan have compute limits that can pause the service. [Railway Free plan](https://docs.railway.com/pricing/free-plan)
+3. Cloudflare Pages publishes `frontend/dist` after a successful `main` Quality run. The frontend CSP permits the exact Railway API origin and the API CORS allowlist permits the exact Pages origin. [Hosted dashboard](https://oss-sentinel.pages.dev)
+4. In the Railway service's Variables tab, set `SENTINEL_BOOTSTRAP_ANALYST_EMAIL` and a `SENTINEL_USER_PASSWORD` of 12–128 characters. Deploy, sign in once, then remove the two temporary variables. Startup creates the new analyst after migrations. Restarts preserve an existing analyst's password, role and sessions. An operator with secure database access may also use `.venv/bin/python -m backend.app.cli user <email>` from the authorized Codespace. That CLI command resets an existing user's password and revokes its sessions.
+5. The Groq Free deployment uses `openai/gpt-oss-20b`, a sealed API key and database-backed limits of 20 requests and 120,000 reserved tokens per UTC day. Provider limits apply independently. Authenticated citation and fallback behavior should be verified through the dashboard after analyst setup.
+6. After analyst setup, exercise authenticated SSE, worker recovery, analyst review and a manifest scan. Monitor Railway utilization within its free allowance.
 
-The Render configuration disables remote scan lookups by default. Cached public advisories remain available. Enable `SENTINEL_SCAN_REMOTE` only after reviewing the approved users and outbound quota.
+The hosted configuration disables remote scan lookups. Cached public advisories remain available. Enable `SENTINEL_SCAN_REMOTE` only after reviewing the approved users and outbound quota.
 
 ## Databricks feasibility and data transfer
 
@@ -34,6 +34,8 @@ The Render configuration disables remote scan lookups by default. Cached public 
    Record the round-trip result. For an approved live session, run `stage sync --session <id> --volume <volume>` with the approved account and bucket in `SENTINEL_AWS_ACCOUNT` and `SENTINEL_ARTIFACT_BUCKET`. Save the returned SHA-256 manifest. If transfer access is unavailable, run `stage download --session <id> --output .state/session-events` in the Codespace, hash-check the files, and upload them through Catalog Explorer into the managed volume's `events` folder using the browser.
 3. Create the two notebook tasks in the workspace UI or deploy the supplied bundle after confirming support. Run the lakehouse task with `bootstrap_only=false`, then run training and export. Inspect table counts, model metrics and the managed MLflow artifact. Re-run the lakehouse task with the same files to verify checkpointing and stable Silver counts.
 4. Download the export through the browser into the authorized cloud workspace or retrieve it using an approved workspace token. Verify its hash and run `.venv/bin/python -m data_platform.databricks.publish <export> --sha256 <hash>`. Review the returned counts and database-backed results. Reapply the same artifact to verify idempotency.
+
+The **Collect Databricks validation data** workflow captures four bounded public snapshots. Verify its artifact checksum, upload the file into `/Volumes/workspace/oss_sentinel_validation/sentinel/events`, and run the bundle's `validation` target. This uses isolated tables and `validation` event provenance. The serving importer accepts only `live` event provenance.
 
 ## AWS plan and cleanup
 

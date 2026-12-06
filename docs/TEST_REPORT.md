@@ -61,4 +61,12 @@ Ruff lint and format checks passed on the source tree. Terraform formatting pass
 
 The first GitHub Actions run passed the Python, frontend, Playwright and infrastructure jobs. The security audit identified a vulnerable `semver` pin. The dependency now uses the patched 3.1.3 release in the runtime, development and analytics lockfiles. The workflow records the final result for each commit.
 
-The regression cases cover Kinesis delivery deduplication and quarantine, npm lockfile dependency paths and persisted Groq quotas. Public application hosting, the Databricks round trip and AWS cleanup verification remain pending. The [cloud tracker](../IMPLEMENTATION_STATUS.md) lists account and rollout blockers.
+The regression cases cover Kinesis delivery deduplication and quarantine, npm lockfile dependency paths and persisted Groq quotas. The [cloud tracker](../IMPLEMENTATION_STATUS.md) lists remaining acceptance criteria.
+
+| Hosted check | Observed result |
+| --- | --- |
+| Cloudflare Pages | `/packages` returned the SPA and its CSP permits the precise Railway API origin. [Deploy and smoke test](https://github.com/ruturajpatil-14/OSS-Sentinel/actions/runs/47618066650) |
+| Railway and Neon | `/api/v1/ready` returned HTTP 200 with a connected database. A recent worker heartbeat and LangGraph checkpoint tables were present. Neon reported Alembic `0005` and pgvector `0.8.7`. [API deployment](https://github.com/ruturajpatil-14/OSS-Sentinel/actions/runs/47617843055) |
+| Hosted access | The Pages origin received a successful CORS preflight. An unrelated origin received HTTP 400. Anonymous package requests received HTTP 401 and public registration received HTTP 403. |
+| Databricks history | 51 checksum-verified GH Archive observations entered the managed volume directly. Bronze and Silver contained 51 observations each, with zero quarantined rows and three Gold groups. SQL returned zero Kinesis sequences. [Databricks run](https://dbc-91a8450f-c2ba.cloud.databricks.com/jobs/663544716944905/runs/1029558881897436?o=7474659824869927) |
+| Groq Free | `openai/gpt-oss-20b` returned valid JSON with the exact quoted public excerpt in the Playground. Authenticated app inference still requires analyst setup. |

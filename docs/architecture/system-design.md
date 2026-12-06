@@ -1,6 +1,6 @@
 # Cloud architecture
 
-The cloud deployment serves the existing FastAPI and React application from Render Free and Cloudflare Pages. Neon holds package evidence, pgvector embeddings, model run identifiers, jobs and review decisions. GitHub Codespaces and GitHub Actions provide development and validation.
+The cloud deployment serves FastAPI on Railway and React on Cloudflare Pages. Neon holds package evidence, pgvector embeddings, model run identifiers, jobs and review decisions. GitHub Codespaces and GitHub Actions provide development and validation.
 
 ```mermaid
 flowchart LR
@@ -12,7 +12,7 @@ flowchart LR
     V --> D[Databricks Spark and Delta]
     D --> M[MLflow training run and scored export]
     M --> N[(Neon PostgreSQL and pgvector)]
-    N --> A[FastAPI and LangGraph on Render]
+    N --> A[FastAPI and LangGraph on Railway]
     A --> F[React on Cloudflare Pages]
     A --> G[Optional Groq Free]
 ```

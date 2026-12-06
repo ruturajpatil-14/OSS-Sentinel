@@ -60,7 +60,6 @@ events = (
     .where(F.col("processing_mode") == mode)
     .where(F.col("correlation_id").isin(sorted({row["correlation_id"] for row in scored})))
     .limit(513)
-    .toJSON()
     .collect()
 )
 if len(events) > 512:
@@ -72,7 +71,7 @@ body = json.dumps(
         "processing_mode": mode,
         "mlflow_run_id": run_id,
         "scores": scored,
-        "events": [json.loads(event) for event in events],
+        "events": [event.asDict(recursive=True) for event in events],
     },
     ensure_ascii=True,
     allow_nan=False,
@@ -81,7 +80,7 @@ body = json.dumps(
 if len(body.encode()) > 8 * 1024 * 1024:
     raise ValueError("Export exceeds the serving release limit")
 dbutils.fs.put(f"{volume}/exports/{run_id}.json", body, False)
-print(
+dbutils.notebook.exit(
     json.dumps(
         {
             "run_id": run_id,

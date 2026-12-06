@@ -4,7 +4,7 @@ A supply-chain radar for open-source software. OSS Sentinel ingests package and 
 
 ## Cloud deployment
 
-The cloud rollout uses GitHub Codespaces and Actions, Cloudflare Pages, Render Free, Neon, Databricks Free Edition and a time-limited AWS session. Start with the [cloud implementation tracker](IMPLEMENTATION_STATUS.md), [rollout instructions](docs/deployment/prerequisites.md) and [gross cost estimate](docs/deployment/cost-estimate.md).
+Open the [hosted OSS Sentinel dashboard](https://oss-sentinel.pages.dev). It uses Cloudflare Pages, a card-free Railway API and Neon PostgreSQL. Analyst access requires an account created by the project owner. The [cloud implementation tracker](IMPLEMENTATION_STATUS.md) and [rollout instructions](docs/deployment/prerequisites.md) cover Databricks Free Edition, GitHub Actions and the pending bounded AWS session.
 
 ## Get started locally
 
