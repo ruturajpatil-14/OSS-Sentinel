@@ -4,7 +4,7 @@ The 5 December 2026 cloud brief extends the previously verified local applicatio
 
 | Phase | Status | Evidence or remaining acceptance |
 | --- | --- | --- |
-| 0. Feasibility | IN_PROGRESS | Draft architecture, compatibility matrix, threat model, costs and rollout. Account checks and managed volume transfer remain pending. |
+| 0. Feasibility | IN_PROGRESS | The AWS Free account rejected Kinesis access and has 10 unreserved Lambda executions. A standby Terraform plan was generated for review. Managed volume transfer remains pending. |
 | 1. Cloud foundation | IMPLEMENTED | Codespaces configuration, scoped AWS Terraform, deployment entry points and cost controls. The first live design runs Spark in Databricks. Temporary EC2 and GitHub OIDC setup remain open. |
 | 2. Public ingestion | IN_PROGRESS | The first Lambda session polls four npm/PyPI packages with GitHub and OSV evidence. Existing collectors cover the larger local path. Remaining connectors and larger cloud watchlists remain open. |
 | 3. Streaming | IMPLEMENTED | One provisioned shard, scheduled producer, S3 consumer, duplicate protection and failure evidence. Managed execution and benchmarks are pending. |
@@ -13,7 +13,7 @@ The 5 December 2026 cloud brief extends the previously verified local applicatio
 | 6. MLOps | IN_PROGRESS | MLflow run and calibration artifact logging are wired. Managed registry promotion, artifact deployment and drift checks remain open. |
 | 7. Semantic code intelligence | NOT_STARTED | Existing evidence embeddings continue to serve retrieval. Code-specific embedding evaluation remains open. |
 | 8. Dependency intelligence | IMPLEMENTED | Owner-scoped CycloneDX and reverse traversal for resolved npm lockfile paths. Additional ecosystems and richer graph visualization remain open. |
-| 9. PostgreSQL and pgvector | IMPLEMENTED | Reuse migrations and evidence indexing through a managed TLS database configuration. Neon integration is pending. |
+| 9. PostgreSQL and pgvector | IN_PROGRESS | The Neon Free project exists. Hosted migration, evidence indexing and authentication use the verified TLS path. The deployed database connection remains pending. |
 | 10. RAG | IN_PROGRESS | Existing hybrid citation workflow carries over. The first cloud rollout uses its extractive fallback and hash embedding baseline until the semantic provider is verified. |
 | 11. LLM providers | IMPLEMENTED | Groq transport and persisted daily reservations. Live free-account and optional Bedrock checks remain pending. |
 | 12. LangGraph | IN_PROGRESS | Existing persistent investigations and approval carry over. Additional cloud-specific agent stages and hosted verification remain open. |
@@ -25,7 +25,7 @@ The 5 December 2026 cloud brief extends the previously verified local applicatio
 | 18. Security | IN_PROGRESS | Scoped AWS permissions, identity checks, collision handling, TLS and private data paths. Hosted security and failure exercises remain open. |
 | 19. Testing | IN_PROGRESS | The Actions workflow includes cloud additions and focused regression coverage. Hosted results remain pending. |
 | 20. CI/CD | IN_PROGRESS | The public GitHub repository is connected and the Quality workflow runs on push. Deployment automation and service credentials remain pending. |
-| 21. Public deployment | BLOCKED | Public hosting and Databricks accounts are unverified. AWS requires reauthentication and exact-plan approval. |
+| 21. Public deployment | IN_PROGRESS | The Neon Free project exists and the Render Free API configuration is staged. Cloudflare and Databricks workspace setup remains open. The AWS live session needs a Kinesis-enabled account with sufficient Lambda quota and exact-plan approval. |
 | 22. Benchmarks | NOT_STARTED | Cloud event latency, capacity, cost and recovery measurements require a real run. |
 | 23. Documentation | IN_PROGRESS | Cloud design, first rollout, dependency plan and estimate are recorded. Final URLs, data results and the reconciled charge report remain pending. |
 

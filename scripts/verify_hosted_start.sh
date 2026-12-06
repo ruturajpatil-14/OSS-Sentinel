@@ -49,6 +49,8 @@ docker run --detach --name "$service" --network "$network" --publish 127.0.0.1::
   --env GRAPH_CHECKPOINTS=true --env SENTINEL_RATE_LIMIT_STORE=database \
   --env SENTINEL_RATE_LIMIT_SECRET=sentinel-hosted-rate-limit-fixture \
   --env SENTINEL_SCAN_REMOTE=false \
+  --env SENTINEL_BOOTSTRAP_ANALYST_EMAIL=hosted-ci@example.invalid \
+  --env "SENTINEL_USER_PASSWORD=$password" \
   "$image" bash infrastructure/docker/render-start.sh > /dev/null
 
 api="http://$(docker port "$service" 10000/tcp)/api/v1"
@@ -75,8 +77,8 @@ closed=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}
   --data '{"email":"hosted-ci@example.invalid","password":"sentinel-hosted-fixture-only"}' "$api/auth/register")
 [[ "$closed" == 403 ]]
 
-docker exec --env "SENTINEL_USER_PASSWORD=$password" "$service" \
-  python -m backend.app.cli user hosted-ci@example.invalid --role analyst
+docker exec --env SENTINEL_USER_PASSWORD=different-ci-bootstrap-password "$service" \
+  python -c 'from backend.app.cli import user_command; user_command("hosted-ci@example.invalid", "viewer", create_only=True)'
 curl --fail --silent --show-error -H "Origin: $origin" -H 'Content-Type: application/json' \
   --data '{"email":"hosted-ci@example.invalid","password":"sentinel-hosted-fixture-only"}' \
   "$api/auth/login" > "$fixture/login.json"

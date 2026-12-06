@@ -44,13 +44,15 @@ def package_input(value: str, ecosystem: str) -> tuple[str, str, str | None]:
     return ecosystem, requested, version if sep and name else None
 
 
-def user_command(email: str, role: str) -> None:
+def user_command(email: str, role: str, *, create_only: bool = False) -> None:
     password = os.environ.get("SENTINEL_USER_PASSWORD", "")
     if not EMAIL.fullmatch(email) or len(email) > 254 or not 12 <= len(password) <= 128:
         raise SystemExit("Supply a valid email and set SENTINEL_USER_PASSWORD to 12–128 characters")
     with Session(engine()) as db, db.begin():
         user = db.scalar(select(User).where(User.email == email.lower()))
         if user:
+            if create_only:
+                return
             user.role = role
             user.password = PASSWORDS.hash(password)
             from sqlalchemy import delete

@@ -37,6 +37,10 @@ def main() -> None:
         connection.execute(text("SELECT pg_advisory_xact_lock(4120428051)"))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, timeout=90)
         subprocess.run([sys.executable, "-m", "backend.app.cli", "checkpoint-init"], check=True, timeout=60)
+        if email := os.getenv("SENTINEL_BOOTSTRAP_ANALYST_EMAIL"):
+            from .cli import user_command
+
+            user_command(email, "analyst", create_only=True)
 
 
 if __name__ == "__main__":
