@@ -1,9 +1,11 @@
 import json
+import os
 import re
 import tomllib
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
+from typing import Literal
 
 from packaging.requirements import InvalidRequirement, Requirement
 from sqlalchemy import select
@@ -30,6 +32,18 @@ SUPPORTED = {
     "poetry.lock",
     "uv.lock",
 }
+
+
+def advisory_lookup_mode() -> Literal["auto", "opt_in", "cached"]:
+    mode = os.getenv("SENTINEL_SCAN_REMOTE", "true").strip().lower()
+    if mode == "true":
+        return "auto"
+    return "opt_in" if mode == "opt_in" else "cached"
+
+
+def permits_advisory_lookup(requested: bool | None) -> bool:
+    mode = advisory_lookup_mode()
+    return (mode == "auto" and requested is not False) or (mode == "opt_in" and requested is True)
 
 
 @dataclass(frozen=True)
@@ -257,7 +271,9 @@ def assess(
         score = latest_score(db, package.id) if package and package.version == item["version"] else None
         key = (item["ecosystem"], item["name"], item["version"])
         advisory_ids = None
+        advisory_source = None
         if key in advisory_map:
+            advisory_source = "osv"
             advisory_ids = sorted(
                 {
                     row["id"]
@@ -269,12 +285,14 @@ def assess(
                 }
             )
         elif score and package and package.mode == "public" and package.source_status.get("osv") == "ok":
+            advisory_source = "cache"
             advisory_ids = package.advisory_ids
         status = "checked" if advisory_ids is not None else "unavailable" if item["version"] else "unresolved"
         results.append(
             item
             | {
                 "advisory_status": status,
+                "advisory_source": advisory_source,
                 "advisories": advisory_ids,
                 "package_id": package.id if package else None,
                 "behavioral_risk": score.dimensions.get("behavioral") if score else None,
@@ -283,7 +301,11 @@ def assess(
                     if advisory_ids
                     else "Resolve an installed version to check exposure."
                     if status == "unresolved"
-                    else "Retry advisory lookup when the source is available."
+                    else (
+                        "Retry advisory lookup when the source is available."
+                        if query_external
+                        else "Run an OSV lookup where available for this exact version."
+                    )
                     if status == "unavailable"
                     else "Keep this version under routine advisory monitoring."
                 ),

@@ -34,7 +34,7 @@ from .models import (
 )
 from .risk import latest_score, score_package
 from .sbom import cyclonedx, impact
-from .scanning import MAX_UPLOAD, assess, parse_manifest
+from .scanning import MAX_UPLOAD, advisory_lookup_mode, assess, parse_manifest, permits_advisory_lookup
 from .security import Analyst, CurrentUser, Db, audit
 
 router = APIRouter()
@@ -64,6 +64,13 @@ class CompareInput(BaseModel):
     name: str = Field(max_length=214)
     current: str = Field(max_length=160)
     candidate: str = Field(max_length=160)
+    advisory_lookup: bool | None = None
+
+
+class UpgradeInput(BaseModel):
+    component: int = Field(ge=0, lt=1500)
+    candidate: str = Field(max_length=160)
+    advisory_lookup: bool | None = None
 
 
 def found(db: Session, cls, key: str):
@@ -275,8 +282,13 @@ def explanation(package_id: str, db: Db, _: CurrentUser):
     return risk_payload(latest_score(db, package_id))
 
 
+@router.get("/scans/capabilities", tags=["Scans"])
+def scan_capabilities(_: CurrentUser):
+    return {"advisory_lookup": advisory_lookup_mode()}
+
+
 @router.post("/scans", status_code=202, tags=["Scans"])
-async def create_scan(request: Request, db: Db, user: CurrentUser):
+async def create_scan(request: Request, db: Db, user: CurrentUser, advisory_lookup: bool | None = None):
     media = request.headers.get("content-type", "").split(";", 1)[0]
     if media not in {"application/octet-stream", "text/plain", "application/json", "application/toml"}:
         raise HTTPException(415, "Send the manifest as the request body")
@@ -295,7 +307,9 @@ async def create_scan(request: Request, db: Db, user: CurrentUser):
     scan = Scan(user_id=user.id, filename=filename)
     db.add(scan)
     db.flush()
-    db.add(Job(kind="scan", target=scan.id, payload={"dependencies": items}))
+    db.add(
+        Job(kind="scan", target=scan.id, payload={"dependencies": items, "advisory_lookup": advisory_lookup})
+    )
     audit(db, request, user, "scan.create", scan.id)
     result = {"id": scan.id, "status": scan.status, "dependencies": len(items)}
     db.commit()
@@ -353,6 +367,10 @@ def scan_impact(scan_id: str, db: Db, user: CurrentUser, component: int = Query(
 
 @router.post("/scans/compare", tags=["Scans"])
 def scan_compare(body: CompareInput, db: Db, _: CurrentUser):
+    return compare_versions(db, body)
+
+
+def compare_versions(db: Session, body: CompareInput) -> dict:
     try:
         name, purl = identity(body.ecosystem, body.name)
     except ValueError as exc:
@@ -364,7 +382,9 @@ def scan_compare(body: CompareInput, db: Db, _: CurrentUser):
         for value in (body.current, body.candidate)
     ]
     with Sources() as sources:
-        current, candidate = assess(db, items, sources)
+        current, candidate = assess(
+            db, items, sources, query_external=permits_advisory_lookup(body.advisory_lookup)
+        )
     delta = None
     if current["advisories"] is not None and candidate["advisories"] is not None:
         delta = {
@@ -372,6 +392,30 @@ def scan_compare(body: CompareInput, db: Db, _: CurrentUser):
             "introduced": sorted(set(candidate["advisories"]) - set(current["advisories"])),
         }
     return {"current": current, "candidate": candidate, "change": delta}
+
+
+@router.post("/scans/{scan_id}/simulate-upgrade", tags=["Scans"])
+def scan_upgrade(scan_id: str, body: UpgradeInput, db: Db, user: CurrentUser):
+    scan = owned_scan(db, user.id, scan_id)
+    if scan.status != "complete":
+        raise HTTPException(409, "Scan results are pending")
+    rows = scan.results or []
+    if body.component >= len(rows):
+        raise HTTPException(404, "Dependency component not found")
+    component = rows[body.component]
+    if not component["version"]:
+        raise HTTPException(422, "Upgrade simulation requires a resolved current version")
+    comparison = compare_versions(
+        db,
+        CompareInput(
+            ecosystem=component["ecosystem"],
+            name=component["name"],
+            current=component["version"],
+            candidate=body.candidate,
+            advisory_lookup=body.advisory_lookup,
+        ),
+    )
+    return comparison | {"current_graph": impact(rows, f"dep-{body.component}")}
 
 
 @router.post("/search", tags=["Evidence"])

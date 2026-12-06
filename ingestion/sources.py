@@ -251,12 +251,18 @@ class Sources:
                 "https://api.osv.dev/v1/querybatch", method="POST", body={"queries": queries}
             )
             results = response.get("results", []) if isinstance(response, dict) else []
-            if len(results) != len(batch):
+            if not isinstance(results, list) or len(results) != len(batch):
                 raise SourceError("Invalid OSV batch result")
             for identity_key, result in zip(batch, results, strict=True):
-                output.append(
-                    self.osv(*identity_key) if result.get("next_page_token") else result.get("vulns", [])
-                )
+                vulnerabilities = result.get("vulns", []) if isinstance(result, dict) else None
+                if not isinstance(vulnerabilities, list) or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("id"), str)
+                    or not ADVISORY.fullmatch(item["id"])
+                    for item in vulnerabilities
+                ):
+                    raise SourceError("Invalid OSV batch result")
+                output.append(self.osv(*identity_key) if result.get("next_page_token") else vulnerabilities)
         return output
 
     def nvd(self, cve: str):

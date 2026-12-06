@@ -7,6 +7,7 @@ from backend.app.database import engine, now
 from backend.app.models import Package, Score
 from backend.app.worker import run_once
 from ingestion.pipeline import add_advisories, publish, registry_snapshot
+from ingestion.sources import Sources
 
 API = "/api/v1"
 
@@ -64,6 +65,14 @@ def test_authentication_and_owner_scope(client, analyst_token):
     assert scan.status_code == 202
     scan_id = scan.json()["id"]
     assert client.get(API + "/scans/" + scan_id, headers=analyst_token).status_code == 404
+    assert (
+        client.post(
+            f"{API}/scans/{scan_id}/simulate-upgrade",
+            headers=analyst_token,
+            json={"component": 0, "candidate": "18.3.1"},
+        ).status_code
+        == 404
+    )
     assert client.get(API + "/scans/" + scan_id, headers=headers).status_code == 200
 
 
@@ -107,3 +116,58 @@ def test_upload_limits_and_job_results(client, analyst_token):
     assert run_once(external_scan=False)
     items = client.get(API + "/scans/" + response.json()["id"] + "/results", headers=headers).json()["items"]
     assert [row["advisory_status"] for row in items] == ["unavailable", "unresolved"]
+
+
+def test_advisory_lookup_consent_and_upgrade_simulation(client, analyst_token, monkeypatch):
+    monkeypatch.setenv("SENTINEL_SCAN_REMOTE", "opt_in")
+    calls = []
+
+    def lookup(_sources, packages):
+        calls.append(packages)
+        return [[{"id": "DEMO-1000"}] if version == "1.0.0" else [] for _, _, version in packages]
+
+    monkeypatch.setattr(Sources, "osv_batch", lookup)
+    capability = client.get(API + "/scans/capabilities", headers=analyst_token)
+    assert capability.json() == {"advisory_lookup": "opt_in"}
+    headers = analyst_token | {"X-Filename": "package-lock.json", "Content-Type": "application/json"}
+    manifest = {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"example": "1.0.0"}},
+            "node_modules/example": {"version": "1.0.0"},
+        },
+    }
+    compare = {"ecosystem": "npm", "name": "example", "current": "1.0.0", "candidate": "1.0.1"}
+    cached = client.post(API + "/scans/compare", headers=analyst_token, json=compare)
+    assert cached.json()["change"] is None and not calls
+    for opt_in in (False, True):
+        created = client.post(
+            API + "/scans", headers=headers, params={"advisory_lookup": opt_in}, json=manifest
+        )
+        assert created.status_code == 202
+        scan_url = f"{API}/scans/{created.json()['id']}"
+        assert run_once()
+        row = client.get(scan_url + "/results", headers=analyst_token).json()["items"][0]
+        if opt_in:
+            assert row["advisories"] == ["DEMO-1000"] and row["advisory_source"] == "osv"
+        else:
+            assert row["advisory_status"] == "unavailable" and not calls
+
+    upgraded = client.post(
+        scan_url + "/simulate-upgrade",
+        headers=analyst_token,
+        json={"component": 0, "candidate": "1.0.1", "advisory_lookup": True},
+    )
+    assert upgraded.status_code == 200
+    assert upgraded.json()["change"] == {"resolved": ["DEMO-1000"], "introduced": []}
+    assert upgraded.json()["current_graph"]["reaches_application"] is True
+    assert calls == [
+        [("npm", "example", "1.0.0")],
+        [("npm", "example", "1.0.0"), ("npm", "example", "1.0.1")],
+    ]
+
+    monkeypatch.setenv("SENTINEL_SCAN_REMOTE", "false")
+    disabled = client.post(
+        API + "/scans/compare", headers=analyst_token, json=compare | {"advisory_lookup": True}
+    )
+    assert disabled.json()["change"] is None and len(calls) == 2

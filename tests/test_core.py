@@ -26,6 +26,13 @@ def test_identity_mapping_and_host_guard():
             source.npm("react")
 
 
+@pytest.mark.parametrize("results", [[None], [{"vulns": None}], [{"vulns": [{"id": ""}]}]])
+def test_malformed_osv_batch_reports_unavailable(results):
+    with Sources(httpx.MockTransport(lambda _: httpx.Response(200, json={"results": results}))) as source:
+        with pytest.raises(SourceError, match="Invalid OSV batch result"):
+            source.osv_batch([("npm", "example", "1.0.0")])
+
+
 def test_registry_parsing_and_aliases():
     document = {
         "name": "sample",

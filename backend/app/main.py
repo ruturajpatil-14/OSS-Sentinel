@@ -31,7 +31,9 @@ LOCK = threading.Lock()
 
 def permitted(host: str, path: str) -> bool:
     is_auth = path in {"/api/v1/auth/login", "/api/v1/auth/register"}
-    costly = path in {"/api/v1/ai/ask", "/api/v1/scans", "/api/v1/scans/compare"}
+    costly = path in {"/api/v1/ai/ask", "/api/v1/scans", "/api/v1/scans/compare"} or (
+        path.startswith("/api/v1/scans/") and path.endswith("/simulate-upgrade")
+    )
     limit = 15 if is_auth else 30 if costly else 360
     key = (host, "auth" if is_auth else "costly" if costly else "general")
     if shared_enabled():

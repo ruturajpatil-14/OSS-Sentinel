@@ -15,7 +15,7 @@ from ingestion.sources import Sources
 from .database import engine, now
 from .models import Investigation, Job, Scan, ServiceHeartbeat, uuid
 from .rate_limit import prune_expired, shared_enabled
-from .scanning import assess
+from .scanning import assess, permits_advisory_lookup
 
 LOGGER = logging.getLogger("sentinel.worker")
 MAX_ATTEMPTS = 3
@@ -110,7 +110,13 @@ def run_once(*, external_scan: bool = True) -> bool:
             target_id, job_kind, payload = job.target, job.kind, job.payload
             if job_kind == "scan":
                 with Sources() as sources:
-                    result = assess(db, payload["dependencies"], sources, query_external=external_scan)
+                    result = assess(
+                        db,
+                        payload["dependencies"],
+                        sources,
+                        query_external=external_scan
+                        and permits_advisory_lookup(payload.get("advisory_lookup")),
+                    )
             else:
                 target = db.get(Investigation, target_id)
                 if target is None:
@@ -165,14 +171,13 @@ def run_once(*, external_scan: bool = True) -> bool:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    external_scan = os.getenv("SENTINEL_SCAN_REMOTE", "true").lower() == "true"
     idle_seconds = min(60, max(1, int(os.getenv("SENTINEL_WORKER_IDLE_SECONDS", "2"))))
     next_prune = 0.0
     while True:
         if shared_enabled() and time.monotonic() >= next_prune:
             prune_expired()
             next_prune = time.monotonic() + 60
-        if not run_once(external_scan=external_scan):
+        if not run_once():
             time.sleep(idle_seconds)
 
 

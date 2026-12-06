@@ -107,6 +107,10 @@ function InvestigationDetails({ id, user }: { id: string; user: User }) {
         <State loading={!content.data} error={content.error}>{report ? <div className="list-stack">
           <p>Version <b className="mono">{report.version}</b>{report.mode === 'fixture' ? ' · Synthetic fixture' : ''}</p>
           {report.missing_sources.length > 0 && <p className="muted">Missing sources · {report.missing_sources.join(', ')}</p>}
+          {report.findings.length > 0 && <><h3>Findings</h3><ul>{report.findings.map((finding, index) => {
+            const source = report.citations.find(citation => citation.id === finding.evidence_id);
+            return <li key={index}>{finding.text}{source && <> <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></>}</li>;
+          })}</ul></>}
           <CitationList items={report.citations} />
           <ul>{report.next_steps.map(step => <li key={step}>{step}</li>)}</ul>
         </div> : <Empty title="Report pending" />}</State>
@@ -129,9 +133,21 @@ function InvestigationDetails({ id, user }: { id: string; user: User }) {
 
 type ScanStatus = { id: string; filename: string; status: string };
 type Dependency = { name: string; version?: string; ecosystem: string; requested: string; relationship: string; advisory_status: string;
-  advisories?: string[]; package_id?: string; recommendation: string };
+  advisory_source?: 'osv' | 'cache'; advisories?: string[]; package_id?: string; recommendation: string };
 type ScanResults = { items: Dependency[]; summary: Record<string, number>; affected: number };
 type CompareResult = { current: Dependency; candidate: Dependency; change?: { resolved: string[]; introduced: string[] } };
+type AdvisoryLookupMode = 'auto' | 'opt_in' | 'cached';
+
+function AdvisoryLookup({ mode, checked, onChange }: { mode: AdvisoryLookupMode; checked: boolean; onChange: (value: boolean) => void }) {
+  if (mode === 'cached') return <p className="muted">Advisory checks use cached public data.</p>;
+  return <label className="checkbox-label"><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
+    <span>Check OSV using exact package names and versions</span></label>;
+}
+
+function ComparisonResult({ result }: { result: CompareResult }) {
+  return <p role="status">{result.change ? 'Resolved ' + (result.change.resolved.join(', ') || 'none') + ' · Introduced ' + (result.change.introduced.join(', ') || 'none')
+    : 'Advisory data is unavailable for one or both versions.'}</p>;
+}
 
 export function Scanner() {
   const [params] = useSearchParams();
@@ -142,12 +158,18 @@ export function Scanner() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [component, setComponent] = useState<number>();
+  const [lookup, setLookup] = useState<boolean>();
+  const capabilities = useApi<{ advisory_lookup: AdvisoryLookupMode }>('/scans/capabilities');
+  const lookupMode = capabilities.data?.advisory_lookup ?? 'cached';
+  const shouldLookup = lookupMode !== 'cached' && (lookup ?? lookupMode === 'auto');
   const scan = useApi<ScanStatus>(id ? '/scans/' + id : null, 2500);
   const result = useApi<ScanResults>(scan.data?.status === 'complete' ? '/scans/' + id + '/results' : null);
   const graph = useApi<{ coverage: string; reaches_application: boolean | null; dependents: {
     ref: string; purl: string; distance: number;
   }[] }>(result.data && component !== undefined ? '/scans/' + id + '/impact?component=' + component : null);
+  const selected = component === undefined ? undefined : result.data?.items[component];
   useEffect(() => setComponent(undefined), [id]);
+  const chooseFile = (next: File | undefined) => { setFile(next); setLookup(undefined); };
   const downloadSbom = async () => {
     setError('');
     try {
@@ -164,9 +186,10 @@ export function Scanner() {
     if (!file) return;
     setBusy(true); setError('');
     try {
-      const initial = await api<ScanStatus>('/scans', { method: 'POST', headers: {
+      const initial = await api<ScanStatus>('/scans?advisory_lookup=' + shouldLookup, { method: 'POST', headers: {
         'Content-Type': 'application/octet-stream', 'X-Filename': file.name,
       }, body: file });
+      setLookup(undefined);
       navigate('/scanner?scan=' + initial.id);
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
@@ -175,10 +198,12 @@ export function Scanner() {
     <Panel title="Upload a manifest" subtitle="package.json, package-lock.json, requirements.txt, pyproject.toml, poetry.lock, or uv.lock">
       <div className="form-block"><label className={'dropzone' + (drag ? ' dragging' : '')}
         onDragOver={event => { event.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-        onDrop={event => { event.preventDefault(); setDrag(false); setFile(event.dataTransfer.files[0]); }}>
+        onDrop={event => { event.preventDefault(); setDrag(false); chooseFile(event.dataTransfer.files[0]); }}>
         <FileUp size={28} /><strong>{file?.name || 'Drop your manifest here or browse files'}</strong><span>UTF-8 text or JSON · Up to 1 MiB</span>
-        <input type="file" aria-label="Manifest file" onChange={event => setFile(event.target.files?.[0])} />
-      </label><button className="primary" disabled={!file || busy} onClick={() => void submit()}>{busy ? 'Submitting…' : 'Run scan'}</button>
+        <input type="file" aria-label="Manifest file" onChange={event => chooseFile(event.target.files?.[0])} />
+      </label>
+      <AdvisoryLookup mode={lookupMode} checked={shouldLookup} onChange={setLookup} />
+      <button className="primary" disabled={!file || busy} onClick={() => void submit()}>{busy ? 'Submitting…' : 'Run scan'}</button>
       {error && <p className="error" role="alert">{error}</p>}</div>
     </Panel>
     {id && <Panel title={scan.data?.filename || 'Scan results'} action={scan.data && <Pill level={scan.data.status} />}>
@@ -189,42 +214,70 @@ export function Scanner() {
         <tbody>{result.data.items.map((row, index) => <tr key={index}><td>{row.package_id ? <Link to={'/packages/' + row.package_id}>{row.name}</Link> : row.name}</td>
           <td className="mono">{row.version || row.requested || 'Unresolved'}</td><td>{row.relationship}</td>
           <td>{row.advisories?.length ? row.advisories.map(advisory => <a className="advisory-link" key={advisory} href={'https://osv.dev/vulnerability/' + encodeURIComponent(advisory)} target="_blank" rel="noreferrer">{advisory}</a>)
-            : row.advisory_status === 'checked' ? 'None matched' : human(row.advisory_status)}</td><td>{row.recommendation}{' '}
+            : row.advisory_status === 'checked' ? 'None matched' : human(row.advisory_status)}
+            {row.advisory_source && <div className="muted">{row.advisory_source === 'osv' ? 'OSV lookup' : 'Cached advisories'}</div>}</td><td>{row.recommendation}{' '}
               <button className="quiet" aria-expanded={component === index} onClick={() => setComponent(component === index ? undefined : index)}>Trace dependents</button>
             </td></tr>)}</tbody></table></div>
-        {component !== undefined && <div className="form-block"><h3>Dependents of {result.data.items[component]?.name}</h3>
+        {component !== undefined && selected && <div className="form-block"><h3>Dependents of {selected.name}</h3>
           <State error={graph.error} loading={!graph.data}>{graph.data?.coverage === 'inventory_only'
             ? <p>Upload an npm v2 or v3 lockfile to trace resolved dependency paths.</p>
             : <><p>{graph.data?.reaches_application ? 'A resolved path reaches the application.' : 'No resolved path to the application was found.'}</p>
               {!!graph.data?.dependents.length && <ul>{graph.data.dependents.map(row =>
                 <li key={row.ref}>{row.purl} · {row.distance} {row.distance === 1 ? 'edge' : 'edges'}</li>)}</ul>}</>}</State>
+          {selected.version && <UpgradeComparison key={id + ':' + component} scanId={id} component={component} dependency={selected} mode={lookupMode} />}
         </div>}</>
         : <Empty title={scan.data?.status === 'failed' ? 'Scan failed' : 'Scan in progress'}>Jobs run in the background.</Empty>}</State>
     </Panel>}
-    <VersionComparison />
+    <VersionComparison mode={lookupMode} />
   </>;
 }
 
-function VersionComparison() {
+function VersionComparison({ mode }: { mode: AdvisoryLookupMode }) {
   const [result, setResult] = useState<CompareResult>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [lookup, setLookup] = useState<boolean>();
+  const shouldLookup = mode !== 'cached' && (lookup ?? mode === 'auto');
   return <Panel title="Compare versions" subtitle="Look up the change in advisory exposure for two exact versions.">
     <form className="form-block" onSubmit={async event => {
       event.preventDefault(); setBusy(true); setResult(undefined); setError('');
       const form = new FormData(event.currentTarget);
-      try { setResult(await api<CompareResult>('/scans/compare', { method: 'POST', body: JSON.stringify(Object.fromEntries(form)) })); }
+      try { setResult(await api<CompareResult>('/scans/compare', { method: 'POST', body: JSON.stringify({ ...Object.fromEntries(form), advisory_lookup: shouldLookup }) })); }
       catch (error) { setError((error as Error).message); }
-      finally { setBusy(false); }
+      finally { setBusy(false); setLookup(undefined); }
     }}><div className="comparison-fields"><label>Ecosystem<select name="ecosystem"><option>npm</option><option>PyPI</option></select></label>
       <label>Package name<input name="name" required /></label><label>Current version<input name="current" required /></label>
       <label>Candidate version<input name="candidate" required /></label></div>
+      <AdvisoryLookup mode={mode} checked={shouldLookup} onChange={setLookup} />
       <button className="secondary" disabled={busy}><Search size={16} /> {busy ? 'Comparing…' : 'Compare versions'}</button>
       {error && <p className="error" role="alert">{error}</p>}
-      {result && <p role="status">{result.change ? 'Resolved ' + (result.change.resolved.join(', ') || 'none') + ' · Introduced ' + (result.change.introduced.join(', ') || 'none')
-        : 'Advisory data is unavailable for one or both versions.'}</p>}
+      {result && <ComparisonResult result={result} />}
     </form>
   </Panel>;
+}
+
+function UpgradeComparison({ scanId, component, dependency, mode }: { scanId: string; component: number; dependency: Dependency; mode: AdvisoryLookupMode }) {
+  const [result, setResult] = useState<CompareResult>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [lookup, setLookup] = useState<boolean>();
+  const shouldLookup = mode !== 'cached' && (lookup ?? mode === 'auto');
+  return <form className="form-block" onSubmit={async event => {
+    event.preventDefault(); setBusy(true); setResult(undefined); setError('');
+    const candidate = new FormData(event.currentTarget).get('candidate');
+    try { setResult(await api<CompareResult>('/scans/' + scanId + '/simulate-upgrade', {
+      method: 'POST', body: JSON.stringify({ component, candidate, advisory_lookup: shouldLookup }),
+    })); } catch (error) { setError((error as Error).message); }
+    finally { setBusy(false); setLookup(undefined); }
+  }}>
+    <h3>Compare an upgrade for {dependency.name}</h3>
+    <p className="muted">Current version {dependency.version}. The comparison uses the dependency paths in the uploaded manifest.</p>
+    <label>Upgrade candidate version<input name="candidate" required maxLength={160} /></label>
+    <AdvisoryLookup mode={mode} checked={shouldLookup} onChange={setLookup} />
+    <button className="secondary" disabled={busy}>{busy ? 'Comparing…' : 'Simulate upgrade'}</button>
+    {error && <p className="error" role="alert">{error}</p>}
+    {result && <ComparisonResult result={result} />}
+  </form>;
 }
 
 export function Alerts({ user }: { user: User }) {
