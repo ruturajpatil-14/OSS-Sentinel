@@ -3,7 +3,9 @@ FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa
 FROM python:3.11.14-slim-bookworm AS base
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 RUN adduser --system --uid 10001 sentinel && mkdir /app/.state && chown sentinel /app/.state
+RUN test -s "$SSL_CERT_FILE"
 COPY --from=installer /uv /tmp/uv
 
 FROM base AS analytics
