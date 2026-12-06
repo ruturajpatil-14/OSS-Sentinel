@@ -8,11 +8,14 @@ variables:
   schema:
     description: Sentinel-managed schema
     default: oss_sentinel
+  job_name:
+    description: Display name for the selected managed job
+    default: OSS Sentinel bounded session
 
 resources:
   jobs:
     sentinel_session:
-      name: OSS Sentinel bounded session
+      name: ${var.job_name}
       max_concurrent_runs: 1
       timeout_seconds: 1800
       tasks:
@@ -35,3 +38,7 @@ resources:
 targets:
   free:
     default: true
+  validation:
+    variables:
+      schema: oss_sentinel_validation
+      job_name: OSS Sentinel public snapshot validation

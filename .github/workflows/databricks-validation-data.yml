@@ -1,0 +1,35 @@
+name: Collect Databricks validation data
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install --require-hashes -r requirements.txt
+      - name: Collect bounded public package snapshots
+        run: |
+          python -m data_platform.databricks.capture_validation "$RUNNER_TEMP/sentinel-validation.jsonl"
+          cd "$RUNNER_TEMP"
+          sha256sum sentinel-validation.jsonl > sentinel-validation.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: databricks-validation-data
+          path: |
+            ${{ runner.temp }}/sentinel-validation.jsonl
+            ${{ runner.temp }}/sentinel-validation.sha256
+          retention-days: 3
+          if-no-files-found: error

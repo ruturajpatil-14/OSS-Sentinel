@@ -16,10 +16,13 @@ if not all(re.fullmatch(r"[a-z][a-z0-9_]{0,62}", item) for item in (catalog, sch
 
 namespace = f"`{catalog}`.`{schema}`"
 volume = f"/Volumes/{catalog}/{schema}/sentinel"
+mode = "validation" if schema == "oss_sentinel_validation" else "live"
 columns = ["recent_commit_sample", "advisory_count", "dependency_declarations"]
 frame = (
     spark.table(f"{namespace}.gold_package_activity_features")
-    .where("processing_mode = 'live' AND osv_status = 'ok' AND github_status = 'ok'")
+    .where(
+        (F.col("processing_mode") == mode) & (F.col("osv_status") == "ok") & (F.col("github_status") == "ok")
+    )
     .orderBy("observed_at", "purl")
     .limit(501)
     .toPandas()
@@ -41,7 +44,9 @@ raw = -model.decision_function(holdout[columns])
 low, high = np.quantile(training, [0.10, 0.90])
 holdout["anomaly"] = np.clip((raw - low) / max(high - low, 0.001), 0, 1)
 with mlflow.start_run(run_name="cloud-v1-isolation-forest") as run:
-    mlflow.log_params({"feature_version": "cloud-v1", "split_utc": str(split), "seed": 42})
+    mlflow.log_params(
+        {"feature_version": "cloud-v1", "processing_mode": mode, "split_utc": str(split), "seed": 42}
+    )
     mlflow.log_metrics(
         {"train_rows": len(train), "holdout_rows": len(holdout), "holdout_median": float(np.median(raw))}
     )
@@ -52,7 +57,7 @@ with mlflow.start_run(run_name="cloud-v1-isolation-forest") as run:
 scored = holdout[["purl", "version", "correlation_id", "anomaly"]].to_dict(orient="records")
 events = (
     spark.table(f"{namespace}.silver_events")
-    .where(F.col("processing_mode") == "live")
+    .where(F.col("processing_mode") == mode)
     .where(F.col("correlation_id").isin(sorted({row["correlation_id"] for row in scored})))
     .limit(513)
     .toJSON()
@@ -64,6 +69,7 @@ body = json.dumps(
     {
         "schema_version": 1,
         "feature_version": "cloud-v1",
+        "processing_mode": mode,
         "mlflow_run_id": run_id,
         "scores": scored,
         "events": [json.loads(event) for event in events],
@@ -75,4 +81,13 @@ body = json.dumps(
 if len(body.encode()) > 8 * 1024 * 1024:
     raise ValueError("Export exceeds the serving release limit")
 dbutils.fs.put(f"{volume}/exports/{run_id}.json", body, False)
-print(json.dumps({"run_id": run_id, "holdout_rows": len(holdout), "exported_events": len(events)}))
+print(
+    json.dumps(
+        {
+            "run_id": run_id,
+            "processing_mode": mode,
+            "holdout_rows": len(holdout),
+            "exported_events": len(events),
+        }
+    )
+)

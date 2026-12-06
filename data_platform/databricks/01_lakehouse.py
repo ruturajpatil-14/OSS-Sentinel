@@ -27,6 +27,7 @@ if dbutils.widgets.get("bootstrap_only") == "true":
 bronze = f"{namespace}.bronze_events"
 silver = f"{namespace}.silver_events"
 gold = f"{namespace}.gold_package_activity_features"
+allowed_modes = "'validation'" if schema == "oss_sentinel_validation" else "'live', 'replay'"
 event_schema = """
   event_id STRING, schema_version INT, source STRING, ecosystem STRING, package_name STRING,
   package_version STRING, repository_url STRING, event_type STRING, event_time STRING,
@@ -57,7 +58,7 @@ spark.sql(f"""
     WHERE NOT COALESCE(
         schema_version = 1 AND event_id RLIKE '^[a-f0-9]{{64}}$'
         AND sha2(payload, 256) = payload_hash
-        AND processing_mode IN ('live', 'replay')
+        AND processing_mode IN ({allowed_modes})
         AND try_to_timestamp(observed_at) IS NOT NULL
         AND try_to_timestamp(ingested_at) IS NOT NULL
         AND correlation_id IS NOT NULL
