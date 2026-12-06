@@ -77,8 +77,15 @@ def test_sbom_keeps_nested_versions_and_reverse_paths_distinct():
     assert impact(rows, "dep-1") == {
         "coverage": "resolved_paths",
         "reaches_application": True,
+        "application_path": ["pkg:npm/alpha@1.0.0", "pkg:npm/third@1.0.0"],
         "dependents": [{"ref": "dep-0", "purl": "pkg:npm/alpha@1.0.0", "distance": 1}],
     }
+    imported = parse_manifest("oss-sentinel.cdx.json", json.dumps(bom).encode())
+    assert [row["relationship"] for row in imported] == ["direct", "transitive", "direct", "transitive"]
+    assert impact(imported, "dep-1") == impact(rows, "dep-1")
+    bom["dependencies"] = [row for row in bom["dependencies"] if row["ref"] != "dep-1"]
+    incomplete = parse_manifest("bom.json", json.dumps(bom).encode())
+    assert impact(incomplete, "dep-1")["coverage"] == "inventory_only"
     legacy = [{key: value for key, value in rows[0].items() if key != "requires"}]
     assert impact(legacy, "dep-0")["reaches_application"] is None
 

@@ -33,7 +33,7 @@ from .models import (
     Watch,
 )
 from .risk import latest_score, score_package
-from .sbom import cyclonedx, impact
+from .sbom import cyclonedx, impact, inventory
 from .scanning import MAX_UPLOAD, advisory_lookup_mode, assess, parse_manifest, permits_advisory_lookup
 from .security import Analyst, CurrentUser, Db, audit
 
@@ -204,16 +204,21 @@ def activity(package_id: str, db: Db, _: CurrentUser):
 def vulnerabilities(package_id: str, db: Db, _: CurrentUser):
     row = found(db, Package, package_id)
     records = db.scalars(
-        select(Evidence).where(Evidence.package_id == package_id, Evidence.kind.in_(["advisory", "nvd"]))
+        select(Evidence)
+        .where(Evidence.package_id == package_id, Evidence.kind.in_(["advisory", "nvd"]))
+        .order_by(Evidence.observed_at.desc(), Evidence.id.desc())
     )
+    items = {}
+    for item in records:
+        if item.details.get("version") == row.version or (
+            item.kind == "nvd" and item.details.get("alias") in row.advisory_ids
+        ):
+            key = (item.kind, item.title)
+            if key not in items:
+                items[key] = citation(item)
     return {
         "status": row.source_status.get("osv", "unavailable"),
-        "items": [
-            citation(item)
-            for item in records
-            if item.details.get("version") == row.version
-            or (item.kind == "nvd" and item.details.get("alias") in row.advisory_ids)
-        ],
+        "items": list(items.values()),
     }
 
 
@@ -287,6 +292,21 @@ def scan_capabilities(_: CurrentUser):
     return {"advisory_lookup": advisory_lookup_mode()}
 
 
+def scan_status_payload(row: Scan) -> dict:
+    return {"id": row.id, "status": row.status, "filename": row.filename, "date": row.created_at}
+
+
+@router.get("/scans", tags=["Scans"])
+def list_scans(db: Db, user: CurrentUser, limit: int = Query(10, ge=1, le=50)):
+    query = (
+        select(Scan)
+        .where(Scan.user_id == user.id)
+        .order_by(Scan.created_at.desc(), Scan.id.desc())
+        .limit(limit)
+    )
+    return {"items": [scan_status_payload(row) for row in db.scalars(query)]}
+
+
 @router.post("/scans", status_code=202, tags=["Scans"])
 async def create_scan(request: Request, db: Db, user: CurrentUser, advisory_lookup: bool | None = None):
     media = request.headers.get("content-type", "").split(";", 1)[0]
@@ -323,17 +343,21 @@ def owned_scan(db: Session, user_id: str, scan_id: str) -> Scan:
     return row
 
 
+def completed_scan(db: Session, user_id: str, scan_id: str) -> Scan:
+    scan = owned_scan(db, user_id, scan_id)
+    if scan.status != "complete":
+        raise HTTPException(409, "Scan results are pending")
+    return scan
+
+
 @router.get("/scans/{scan_id}", tags=["Scans"])
 def scan_status(scan_id: str, db: Db, user: CurrentUser):
-    row = owned_scan(db, user.id, scan_id)
-    return {"id": row.id, "status": row.status, "filename": row.filename, "date": row.created_at}
+    return scan_status_payload(owned_scan(db, user.id, scan_id))
 
 
 @router.get("/scans/{scan_id}/results", tags=["Scans"])
 def scan_results(scan_id: str, db: Db, user: CurrentUser):
-    scan = owned_scan(db, user.id, scan_id)
-    if scan.status != "complete":
-        raise HTTPException(409, "Scan results are pending")
+    scan = completed_scan(db, user.id, scan_id)
     results = scan.results or []
     return {
         "items": results,
@@ -344,9 +368,7 @@ def scan_results(scan_id: str, db: Db, user: CurrentUser):
 
 @router.get("/scans/{scan_id}/sbom", tags=["Scans"])
 def scan_sbom(scan_id: str, db: Db, user: CurrentUser):
-    scan = owned_scan(db, user.id, scan_id)
-    if scan.status != "complete":
-        raise HTTPException(409, "Scan results are pending")
+    scan = completed_scan(db, user.id, scan_id)
     return JSONResponse(
         cyclonedx(scan.id, scan.filename, scan.results or []),
         media_type="application/vnd.cyclonedx+json",
@@ -356,13 +378,23 @@ def scan_sbom(scan_id: str, db: Db, user: CurrentUser):
 
 @router.get("/scans/{scan_id}/impact", tags=["Scans"])
 def scan_impact(scan_id: str, db: Db, user: CurrentUser, component: int = Query(ge=0, lt=1500)):
-    scan = owned_scan(db, user.id, scan_id)
-    if scan.status != "complete":
-        raise HTTPException(409, "Scan results are pending")
+    scan = completed_scan(db, user.id, scan_id)
     rows = scan.results or []
     if component >= len(rows):
         raise HTTPException(404, "Dependency component not found")
     return impact(rows, f"dep-{component}")
+
+
+@router.get("/scans/{scan_id}/graph", tags=["Scans"])
+def scan_graph(scan_id: str, db: Db, user: CurrentUser):
+    scan = completed_scan(db, user.id, scan_id)
+    components, edges = inventory(scan.results or [])
+    return {
+        "coverage": "resolved_paths" if edges else "inventory_only",
+        "application": {"bom-ref": "application", "name": scan.filename},
+        "components": components,
+        "dependencies": [{"ref": ref, "dependsOn": children} for ref, children in edges.items()],
+    }
 
 
 @router.post("/scans/compare", tags=["Scans"])
@@ -396,9 +428,7 @@ def compare_versions(db: Session, body: CompareInput) -> dict:
 
 @router.post("/scans/{scan_id}/simulate-upgrade", tags=["Scans"])
 def scan_upgrade(scan_id: str, body: UpgradeInput, db: Db, user: CurrentUser):
-    scan = owned_scan(db, user.id, scan_id)
-    if scan.status != "complete":
-        raise HTTPException(409, "Scan results are pending")
+    scan = completed_scan(db, user.id, scan_id)
     rows = scan.results or []
     if body.component >= len(rows):
         raise HTTPException(404, "Dependency component not found")

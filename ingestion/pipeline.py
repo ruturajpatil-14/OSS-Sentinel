@@ -25,7 +25,16 @@ from backend.app.models import (
 from backend.app.risk import score_package
 
 from .artifacts import inspect_npm
-from .sources import ADVISORY, SourceError, Sources, exact_version, github_repo, identity, timestamp
+from .sources import (
+    ADVISORY,
+    SourceError,
+    Sources,
+    exact_version,
+    github_repo,
+    identity,
+    matches_osv,
+    timestamp,
+)
 
 LIFECYCLE = ("preinstall", "install", "postinstall", "prepare")
 PROFILES = {"demo": 100, "development": 1000, "research": 10000, "large": 50000}
@@ -200,19 +209,67 @@ def advisory_groups(items: list[dict]) -> list[list[dict]]:
     return [sorted(rows, key=lambda row: row["id"]) for _, rows in groups]
 
 
+def advisory_fixed_versions(snapshot: Snapshot, advisory: dict) -> list[str]:
+    fixed: set[str] = set()
+    affected = advisory.get("affected")
+    for item in affected if isinstance(affected, list) else []:
+        package = obj(item).get("package")
+        if not isinstance(package, dict) or package.get("ecosystem") != snapshot.ecosystem:
+            continue
+        spans = item.get("ranges")
+        for span in spans if isinstance(spans, list) else []:
+            range_type = obj(span).get("type")
+            if not isinstance(range_type, str):
+                continue
+            events = obj(span).get("events")
+            introduced = None
+            for event in events if isinstance(events, list) else []:
+                if not isinstance(event, dict) or len(event) != 1:
+                    introduced = None
+                    continue
+                key, version = next(iter(event.items()))
+                if key == "introduced":
+                    introduced = event
+                    continue
+                if (
+                    introduced
+                    and key == "fixed"
+                    and isinstance(version, str)
+                    and exact_version(snapshot.ecosystem, version)
+                ):
+                    interval = {
+                        "package": package,
+                        "ranges": [{"type": range_type, "events": [introduced, event]}],
+                    }
+                    if (
+                        matches_osv(
+                            snapshot.ecosystem, snapshot.name, snapshot.version, {"affected": [interval]}
+                        )
+                        is True
+                    ):
+                        fixed.add(version)
+                introduced = None
+    return sorted(fixed)[:8]
+
+
 def add_advisories(snapshot: Snapshot, advisories: list[dict]) -> None:
     for rows in advisory_groups(advisories):
         snapshot.advisory_ids.append(rows[0]["id"])
         for item in rows:
             identifier = item["id"]
+            fixes = advisory_fixed_versions(snapshot, item)
+            body = compact(item.get("summary") or "OSV matched this advisory to the selected version.", 1500)
+            if fixes:
+                body = compact(
+                    f"OSV lists fixed versions for {snapshot.name} {snapshot.version}: {', '.join(fixes)}. {body}",
+                    1500,
+                )
             snapshot.evidence.append(
                 (
                     "advisory",
                     identifier,
                     f"https://osv.dev/vulnerability/{identifier}",
-                    compact(
-                        item.get("summary") or "OSV matched this advisory to the selected version.", 1500
-                    ),
+                    body,
                     timestamp(item.get("published")),
                     {
                         "aliases": item.get("aliases", []),
@@ -220,6 +277,7 @@ def add_advisories(snapshot: Snapshot, advisories: list[dict]) -> None:
                         "version": snapshot.version,
                         "group": rows[0]["id"],
                         "modified": item.get("modified"),
+                        **({"fixed_versions": fixes} if fixes else {}),
                     },
                 )
             )

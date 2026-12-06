@@ -3,7 +3,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from packageurl import PackageURL
 
-DIRECT = {"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"}
+DIRECT = {"direct", "dependencies", "devDependencies", "optionalDependencies", "peerDependencies"}
 
 
 def inventory(rows: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
@@ -38,6 +38,13 @@ def inventory(rows: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
 
 def cyclonedx(scan_id: str, filename: str, rows: list[dict]) -> dict:
     components, edges = inventory(rows)
+    coverage = "inventory only"
+    if edges:
+        coverage = (
+            "provided CycloneDX paths"
+            if any(row.get("graph_source") for row in rows)
+            else "resolved npm lockfile paths"
+        )
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
@@ -48,7 +55,7 @@ def cyclonedx(scan_id: str, filename: str, rows: list[dict]) -> dict:
             "properties": [
                 {
                     "name": "oss-sentinel:graph-coverage",
-                    "value": "resolved npm lockfile paths" if edges else "inventory only",
+                    "value": coverage,
                 }
             ],
         },
@@ -68,16 +75,25 @@ def impact(rows: list[dict], dependency: str) -> dict:
         for child in children:
             reverse[child].append(parent)
     reached = {dependency: 0}
+    child_by_parent: dict[str, str] = {}
     queue = deque([dependency])
     while queue:
         child = queue.popleft()
         for parent in reverse[child]:
             if parent not in reached:
                 reached[parent] = reached[child] + 1
+                child_by_parent[parent] = child
                 queue.append(parent)
+    names = {row["bom-ref"]: row["purl"] for row in components}
+    path = []
+    current = child_by_parent.get("application")
+    while current is not None:
+        path.append(names[current])
+        current = child_by_parent.get(current)
     return {
         "coverage": "resolved_paths" if edges else "inventory_only",
         "reaches_application": "application" in reached if edges else None,
+        "application_path": path,
         "dependents": [
             {"ref": row["bom-ref"], "purl": row["purl"], "distance": reached[row["bom-ref"]]}
             for row in components

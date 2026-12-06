@@ -19,7 +19,7 @@ The Quality workflow runs on GitHub pushes. The Databricks Files API accepted a 
 5. The Groq Free deployment uses `openai/gpt-oss-20b`, a sealed API key and database-backed limits of 20 requests and 120,000 reserved tokens per UTC day. Provider limits apply independently. Authenticated citation and fallback behavior should be verified through the dashboard after analyst setup.
 6. After analyst setup, exercise authenticated SSE, worker recovery, analyst review and a manifest scan. Monitor Railway utilization within its free allowance.
 
-The hosted configuration disables remote scan lookups. Cached public advisories remain available. Enable `SENTINEL_SCAN_REMOTE` only after reviewing the approved users and outbound quota.
+In `SENTINEL_SCAN_REMOTE=opt_in` mode, the hosted scanner uses cached public advisories until the analyst selects OSV lookup for that scan or comparison. The service sends OSV the ecosystem, package name and exact version when that lookup is selected.
 
 ## Databricks feasibility and data transfer
 

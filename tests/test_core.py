@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from backend.app.scanning import parse_manifest
-from ingestion.pipeline import advisory_groups, registry_snapshot
+from ingestion.pipeline import add_advisories, advisory_groups, registry_snapshot
 from ingestion.sources import SourceError, Sources, github_repo, identity, matches_osv
 from knowledge.providers import answer, validate_claims
 from knowledge.retrieval import chunks, embed
@@ -52,6 +52,50 @@ def test_registry_parsing_and_aliases():
         ]
     )
     assert [[item["id"] for item in group] for group in groups] == [["A1", "B1", "C1"]]
+
+
+def test_osv_evidence_records_only_fixes_for_the_matching_interval():
+    snapshot = registry_snapshot(
+        "npm", "sample", {"name": "sample", "dist-tags": {"latest": "2.0.1"}, "versions": {"2.0.1": {}}}
+    )
+    add_advisories(
+        snapshot,
+        [
+            {
+                "id": "DEMO-1000",
+                "summary": "Sample advisory",
+                "affected": [
+                    {
+                        "package": {"ecosystem": "npm", "name": "sample"},
+                        "ranges": [
+                            {
+                                "type": "SEMVER",
+                                "events": [
+                                    {"introduced": "0"},
+                                    {"fixed": "1.0.0"},
+                                    {"introduced": "2.0.0"},
+                                    {"fixed": "2.0.2"},
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "package": {"ecosystem": "npm", "name": "other"},
+                        "ranges": [
+                            {
+                                "type": "SEMVER",
+                                "events": [{"introduced": "0"}, {"fixed": "4.0.0"}],
+                            }
+                        ],
+                    },
+                ],
+            }
+        ],
+    )
+    [evidence] = snapshot.evidence
+    assert evidence[5]["fixed_versions"] == ["2.0.2"]
+    assert "fixed versions for sample 2.0.1: 2.0.2" in evidence[3]
+    assert evidence[2] == "https://osv.dev/vulnerability/DEMO-1000"
 
 
 @pytest.mark.parametrize(

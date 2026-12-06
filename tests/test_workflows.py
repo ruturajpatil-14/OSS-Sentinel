@@ -64,6 +64,8 @@ def test_authentication_and_owner_scope(client, analyst_token):
     )
     assert scan.status_code == 202
     scan_id = scan.json()["id"]
+    assert client.get(API + "/scans", headers=analyst_token).json()["items"] == []
+    assert client.get(API + "/scans", headers=headers).json()["items"][0]["id"] == scan_id
     assert client.get(API + "/scans/" + scan_id, headers=analyst_token).status_code == 404
     assert (
         client.post(
@@ -161,6 +163,9 @@ def test_advisory_lookup_consent_and_upgrade_simulation(client, analyst_token, m
     assert upgraded.status_code == 200
     assert upgraded.json()["change"] == {"resolved": ["DEMO-1000"], "introduced": []}
     assert upgraded.json()["current_graph"]["reaches_application"] is True
+    graph = client.get(scan_url + "/graph", headers=analyst_token).json()
+    assert graph["coverage"] == "resolved_paths"
+    assert {"ref": "application", "dependsOn": ["dep-0"]} in graph["dependencies"]
     assert calls == [
         [("npm", "example", "1.0.0")],
         [("npm", "example", "1.0.0"), ("npm", "example", "1.0.1")],

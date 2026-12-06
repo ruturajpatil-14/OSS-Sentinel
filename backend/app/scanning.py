@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
 
+from packageurl import PackageURL
 from packaging.requirements import InvalidRequirement, Requirement
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +19,8 @@ from .risk import latest_score
 
 MAX_UPLOAD = 1_048_576
 MAX_DEPENDENCIES = 1500
+MAX_RELATIONSHIPS = 10_000
+CYCLONEDX_FILENAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}\.cdx\.json")
 PIP_HASH_START = re.compile(r"(?<!\S)--hash(?=[=\s]|$)")
 PIP_HASH_OPTION = re.compile(
     r"""--hash(?:=|[ \t]+)(?P<quote>['"]?)"""
@@ -31,6 +34,8 @@ SUPPORTED = {
     "pyproject.toml",
     "poetry.lock",
     "uv.lock",
+    "bom.json",
+    "cyclonedx.json",
 }
 
 
@@ -57,6 +62,7 @@ class Dependency:
     location: str | None = None
     marker: str | None = None
     requires: tuple[str, ...] | None = None
+    graph_source: str | None = None
 
 
 def dependency(
@@ -197,13 +203,107 @@ def lock_dependencies(data: dict):
             if candidate in resolved:
                 candidates.add(candidate)
         edges += len(candidates)
-        if edges > 10_000:
+        if edges > MAX_RELATIONSHIPS:
             raise ValueError("Lockfile exceeds 10,000 resolved dependency relationships")
         yield replace(row, requires=tuple(sorted(candidates)))
 
 
+def cyclonedx_dependencies(data: dict) -> Iterator[Dependency]:
+    if data.get("bomFormat") != "CycloneDX" or data.get("specVersion") not in {"1.4", "1.5", "1.6", "1.7"}:
+        raise ValueError("Use a CycloneDX JSON document with spec version 1.4, 1.5, 1.6 or 1.7")
+    root = data.get("metadata", {}).get("component", {}).get("bom-ref")
+    pending = data.get("components", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid CycloneDX component list")
+    pending = list(reversed(pending))
+    rows: list[tuple[str | None, Dependency]] = []
+    refs = set()
+    count = 0
+    while pending:
+        count += 1
+        if count > MAX_DEPENDENCIES:
+            raise ValueError(f"Manifest exceeds {MAX_DEPENDENCIES} dependencies")
+        item = pending.pop()
+        children = item.get("components", [])
+        if not isinstance(children, list):
+            raise ValueError("Invalid CycloneDX component list")
+        pending.extend(reversed(children))
+        ref = item.get("bom-ref")
+        if ref is not None:
+            if not isinstance(ref, str) or not ref or len(ref) > 512 or ref in refs or ref == root:
+                raise ValueError("Invalid or duplicate CycloneDX component reference")
+            refs.add(ref)
+        if not (purl := item.get("purl")):
+            continue
+        if not isinstance(purl, str) or len(purl) > 512:
+            raise ValueError("Invalid CycloneDX package URL")
+        try:
+            identity_ref = PackageURL.from_string(purl)
+        except ValueError as exc:
+            raise ValueError("Invalid CycloneDX package URL") from exc
+        ecosystem = {"npm": "npm", "pypi": "PyPI"}.get(identity_ref.type)
+        if not ecosystem:
+            continue
+        name = "/".join(part for part in (identity_ref.namespace, identity_ref.name) if part)
+        declared = item.get("version")
+        if identity_ref.version and declared and identity_ref.version != declared:
+            raise ValueError("CycloneDX component version differs from its package URL")
+        rows.append((ref, dependency(ecosystem, name, identity_ref.version or declared or "", "locked")))
+
+    graph = data.get("dependencies", [])
+    if not isinstance(graph, list) or len(graph) > MAX_DEPENDENCIES + 1:
+        raise ValueError("Invalid CycloneDX dependency list")
+    edges: dict[str, set[str]] = {}
+    edge_count = 0
+    for entry in graph:
+        ref = entry.get("ref")
+        targets = entry.get("dependsOn", [])
+        if not isinstance(ref, str) or not ref or ref in edges or not isinstance(targets, list):
+            raise ValueError("Invalid or duplicate CycloneDX dependency reference")
+        if any(not isinstance(target, str) or not target for target in targets):
+            raise ValueError("Invalid CycloneDX dependency target")
+        edge_count += len(targets)
+        if edge_count > MAX_RELATIONSHIPS:
+            raise ValueError("CycloneDX document exceeds 10,000 dependency relationships")
+        edges[ref] = set(targets)
+
+    known = {ref: f"component-{index}" for index, (ref, _) in enumerate(rows) if ref is not None}
+    # A mixed or incomplete graph still provides an inventory of the supported packages.
+    known_refs = set(known)
+    if (
+        not isinstance(root, str)
+        or not root
+        or len(known) != count
+        or set(edges) != known_refs | {root}
+        or any(not targets <= known_refs for targets in edges.values())
+    ):
+        yield from (row for _, row in rows)
+        return
+
+    reachable = set(edges[root])
+    unchecked = list(reachable)
+    while unchecked:
+        fresh = edges[unchecked.pop()] - reachable
+        reachable.update(fresh)
+        unchecked.extend(fresh)
+    for ref, row in rows:
+        assert ref is not None
+        relationship = "direct" if ref in edges[root] else "transitive" if ref in reachable else "locked"
+        yield replace(
+            row,
+            relationship=relationship,
+            location=known[ref],
+            requires=tuple(sorted(known[target] for target in edges[ref])),
+            graph_source="cyclonedx",
+        )
+
+
 def parse_manifest(filename: str, body: bytes) -> list[dict]:
-    if filename not in SUPPORTED or not body or len(body) > MAX_UPLOAD:
+    if (
+        (filename not in SUPPORTED and not CYCLONEDX_FILENAME.fullmatch(filename))
+        or not body
+        or len(body) > MAX_UPLOAD
+    ):
         raise ValueError("Unsupported manifest or upload size")
     try:
         content = body.decode("utf-8-sig")
@@ -213,9 +313,12 @@ def parse_manifest(filename: str, body: bytes) -> list[dict]:
             decoded = json.loads(content)
             if not isinstance(decoded, dict):
                 raise ValueError("Manifest must contain a JSON object")
-            rows = (
-                manifest_dependencies(decoded) if filename == "package.json" else lock_dependencies(decoded)
-            )
+            if filename == "package.json":
+                rows = manifest_dependencies(decoded)
+            elif filename == "package-lock.json":
+                rows = lock_dependencies(decoded)
+            else:
+                rows = cyclonedx_dependencies(decoded)
         elif filename == "requirements.txt":
             rows = requirements_file(content)
         else:

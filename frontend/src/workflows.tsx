@@ -44,7 +44,7 @@ export function Assistant({ user }: { user: User }) {
           {answer.assessment && <p><Pill level={answer.assessment.level} /> Score {answer.assessment.value} / 100 · {Math.round(answer.assessment.coverage * 100)}% coverage</p>}
           {answer.claims.length === 0 ? <p>There was insufficient evidence to answer this question.</p> : <ul>{answer.claims.map((claim, claimIndex) => {
             const source = answer.citations.find(row => row.id === claim.evidence_id);
-            return <li key={claimIndex}>{claim.text} {source && <a href={source.url} target="_blank" rel="noreferrer" title={source.title}><ArrowUpRight size={14} /><span className="sr-only">{source.title}</span></a>}</li>;
+            return <li key={claimIndex}>{claim.text} {source?.url.startsWith('https://') && <a href={source.url} target="_blank" rel="noreferrer" title={source.title}><ArrowUpRight size={14} /><span className="sr-only">{source.title}</span></a>}</li>;
           })}</ul>}
           {answer.citations.length > 0 && <details><summary>Sources ({answer.citations.length})</summary><CitationList items={answer.citations} /></details>}
         </div></article>)}</div>
@@ -109,7 +109,7 @@ function InvestigationDetails({ id, user }: { id: string; user: User }) {
           {report.missing_sources.length > 0 && <p className="muted">Missing sources · {report.missing_sources.join(', ')}</p>}
           {report.findings.length > 0 && <><h3>Findings</h3><ul>{report.findings.map((finding, index) => {
             const source = report.citations.find(citation => citation.id === finding.evidence_id);
-            return <li key={index}>{finding.text}{source && <> <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></>}</li>;
+            return <li key={index}>{finding.text}{source?.url.startsWith('https://') && <> <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></>}</li>;
           })}</ul></>}
           <CitationList items={report.citations} />
           <ul>{report.next_steps.map(step => <li key={step}>{step}</li>)}</ul>
@@ -131,7 +131,7 @@ function InvestigationDetails({ id, user }: { id: string; user: User }) {
     </div>}</State></>;
 }
 
-type ScanStatus = { id: string; filename: string; status: string };
+type ScanStatus = { id: string; filename: string; status: string; date: string };
 type Dependency = { name: string; version?: string; ecosystem: string; requested: string; relationship: string; advisory_status: string;
   advisory_source?: 'osv' | 'cache'; advisories?: string[]; package_id?: string; recommendation: string };
 type ScanResults = { items: Dependency[]; summary: Record<string, number>; affected: number };
@@ -160,15 +160,18 @@ export function Scanner() {
   const [component, setComponent] = useState<number>();
   const [lookup, setLookup] = useState<boolean>();
   const capabilities = useApi<{ advisory_lookup: AdvisoryLookupMode }>('/scans/capabilities');
+  const recent = useApi<{ items: ScanStatus[] }>('/scans?limit=10');
   const lookupMode = capabilities.data?.advisory_lookup ?? 'cached';
   const shouldLookup = lookupMode !== 'cached' && (lookup ?? lookupMode === 'auto');
   const scan = useApi<ScanStatus>(id ? '/scans/' + id : null, 2500);
   const result = useApi<ScanResults>(scan.data?.status === 'complete' ? '/scans/' + id + '/results' : null);
-  const graph = useApi<{ coverage: string; reaches_application: boolean | null; dependents: {
+  const graph = useApi<{ coverage: string; reaches_application: boolean | null; application_path?: string[]; dependents: {
     ref: string; purl: string; distance: number;
   }[] }>(result.data && component !== undefined ? '/scans/' + id + '/impact?component=' + component : null);
   const selected = component === undefined ? undefined : result.data?.items[component];
   useEffect(() => setComponent(undefined), [id]);
+  const refreshRecent = recent.refresh;
+  useEffect(() => { if (scan.data?.status) refreshRecent(); }, [scan.data?.status, refreshRecent]);
   const chooseFile = (next: File | undefined) => { setFile(next); setLookup(undefined); };
   const downloadSbom = async () => {
     setError('');
@@ -186,7 +189,7 @@ export function Scanner() {
     if (!file) return;
     setBusy(true); setError('');
     try {
-      const initial = await api<ScanStatus>('/scans?advisory_lookup=' + shouldLookup, { method: 'POST', headers: {
+      const initial = await api<{ id: string }>('/scans?advisory_lookup=' + shouldLookup, { method: 'POST', headers: {
         'Content-Type': 'application/octet-stream', 'X-Filename': file.name,
       }, body: file });
       setLookup(undefined);
@@ -195,7 +198,7 @@ export function Scanner() {
     finally { setBusy(false); }
   };
   return <><PageTitle title="Dependency scanner">Check a manifest for known exposure and review resolved package versions.</PageTitle>
-    <Panel title="Upload a manifest" subtitle="package.json, package-lock.json, requirements.txt, pyproject.toml, poetry.lock, or uv.lock">
+    <Panel title="Upload a manifest" subtitle="package.json, package-lock.json, requirements.txt, pyproject.toml, poetry.lock, uv.lock, or a CycloneDX SBOM (.cdx.json or bom.json)">
       <div className="form-block"><label className={'dropzone' + (drag ? ' dragging' : '')}
         onDragOver={event => { event.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
         onDrop={event => { event.preventDefault(); setDrag(false); chooseFile(event.dataTransfer.files[0]); }}>
@@ -220,14 +223,24 @@ export function Scanner() {
             </td></tr>)}</tbody></table></div>
         {component !== undefined && selected && <div className="form-block"><h3>Dependents of {selected.name}</h3>
           <State error={graph.error} loading={!graph.data}>{graph.data?.coverage === 'inventory_only'
-            ? <p>Upload an npm v2 or v3 lockfile to trace resolved dependency paths.</p>
+            ? <p>Upload an npm v2 or v3 lockfile or a CycloneDX SBOM with dependency references to trace paths.</p>
             : <><p>{graph.data?.reaches_application ? 'A resolved path reaches the application.' : 'No resolved path to the application was found.'}</p>
+              {!!graph.data?.application_path?.length && <ol aria-label="Dependency path from the application"><li>Application</li>
+                {graph.data.application_path.map((name, index) => <li key={index}>{name}</li>)}</ol>}
               {!!graph.data?.dependents.length && <ul>{graph.data.dependents.map(row =>
                 <li key={row.ref}>{row.purl} · {row.distance} {row.distance === 1 ? 'edge' : 'edges'}</li>)}</ul>}</>}</State>
           {selected.version && <UpgradeComparison key={id + ':' + component} scanId={id} component={component} dependency={selected} mode={lookupMode} />}
         </div>}</>
         : <Empty title={scan.data?.status === 'failed' ? 'Scan failed' : 'Scan in progress'}>Jobs run in the background.</Empty>}</State>
     </Panel>}
+    <Panel title="Recent scans">
+      <State error={recent.error} loading={!recent.data} empty={recent.data?.items.length === 0 && 'Run a scan to see it here.'}>
+        <div className="list-stack">{recent.data?.items.map(item => <div className="between" key={item.id}>
+          <Link to={'/scanner?scan=' + item.id}>{item.filename}</Link>
+          <span className="muted">{date(item.date)} · {human(item.status)}</span>
+        </div>)}</div>
+      </State>
+    </Panel>
     <VersionComparison mode={lookupMode} />
   </>;
 }

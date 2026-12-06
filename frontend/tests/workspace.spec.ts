@@ -23,6 +23,7 @@ test('analyst can search, investigate and scan', async ({ page }) => {
   await page.getByRole('link', { name: /quartz-parser/ }).click();
   await page.getByRole('button', { name: 'Start investigation' }).click();
   await expect(page.getByText('Validated citations and evidence timestamps')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: 'Findings' })).toBeVisible();
   await page.getByLabel('Analyst notes').fill('Checked fixture provenance.');
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByText('Checked fixture provenance.')).toBeVisible();
@@ -33,6 +34,23 @@ test('analyst can search, investigate and scan', async ({ page }) => {
   });
   await page.getByRole('button', { name: 'Run scan' }).click();
   await expect(page.getByText('Resolve an installed version to check exposure.')).toBeVisible({ timeout: 15000 });
+  await page.getByLabel('Manifest file').setInputFiles({
+    name: 'sample.cdx.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      bomFormat: 'CycloneDX', specVersion: '1.6',
+      metadata: { component: { type: 'application', name: 'example', 'bom-ref': 'app' } },
+      components: [{ type: 'library', name: 'react', version: '19.0.0', purl: 'pkg:npm/react@19.0.0', 'bom-ref': 'react' }],
+      dependencies: [{ ref: 'app', dependsOn: ['react'] }, { ref: 'react', dependsOn: [] }],
+    })),
+  });
+  await page.getByRole('button', { name: 'Run scan' }).click();
+  await expect(page.getByRole('heading', { name: 'sample.cdx.json' })).toBeVisible();
+  await page.getByRole('button', { name: 'Trace dependents' }).click({ timeout: 15000 });
+  await expect(page.getByRole('list', { name: 'Dependency path from the application' })).toContainText('pkg:npm/react@19.0.0');
+  await page.getByLabel('Upgrade candidate version').fill('19.0.1');
+  await page.getByRole('button', { name: 'Simulate upgrade' }).click();
+  await expect(page.getByText('Advisory data is unavailable for one or both versions.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'sample.cdx.json' })).toBeVisible();
   await page.getByRole('link', { name: 'Alerts', exact: true }).click();
   const acknowledge = page.getByRole('button', { name: 'Acknowledge', exact: true }).first();
   await expect(page.getByRole('heading', { name: 'Recent alerts' })).toBeVisible();
