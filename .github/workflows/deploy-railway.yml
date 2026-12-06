@@ -1,0 +1,37 @@
+name: Deploy API to Railway
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: railway-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Deploy the main revision to the existing service
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          test -n "$RAILWAY_TOKEN"
+          npm exec --yes --package=@railway/cli@5.77.2 -- railway up --ci \
+            --project 9acb6e84-65c9-41e3-bdfb-6752df932ee9 \
+            --environment production --service oss-sentinel-api \
+            --message "GitHub Actions $GITHUB_SHA"
+      - name: Verify the public readiness endpoint
+        run: |
+          curl --fail --show-error --silent --max-time 15 \
+            --retry 30 --retry-all-errors --retry-delay 5 --retry-max-time 180 \
+            https://oss-sentinel-api-production.up.railway.app/api/v1/ready
