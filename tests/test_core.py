@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -87,6 +88,34 @@ def test_manifest_no_execution_and_resolved_versions():
     ]:
         with pytest.raises(ValueError):
             parse_manifest(name, body)
+
+
+def test_hash_locked_python_requirements():
+    lockfile = Path(__file__).resolve().parents[1] / "requirements.txt"
+    dependencies = parse_manifest(lockfile.name, lockfile.read_bytes())
+    assert len(dependencies) > 50
+    assert any(item["name"] == "fastapi" and item["version"] for item in dependencies)
+
+    sha256 = "a" * 64
+    body = (
+        "--require-hashes\n"
+        f'packaging[demo]==26.0; platform_release == "os --hash option" \\\n'
+        f"    --hash=sha256:{sha256} --hash 'sha256:{sha256}' # generated\n"
+        "packaging @ https://example.invalid/file.whl#keep-fragment\n"
+    ).encode()
+    pinned, direct = parse_manifest("requirements.txt", body)
+    assert pinned["version"] == "26.0"
+    assert pinned["marker"] == 'platform_release == "os --hash option"'
+    assert direct["requested"] == "direct reference" and direct["version"] is None
+
+    for line, message in [
+        ("-r /secret", "Unsupported pip directive on line 2"),
+        ("--index-url https://example.invalid", "Unsupported pip directive on line 2"),
+        ("packaging==26.0 --hash=sha256:short", "Unsupported Python requirement on line 2"),
+        ("packaging==26.0 \\", "Unfinished Python requirement starting on line 2"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            parse_manifest("requirements.txt", f"# comment\n{line}\n".encode())
 
 
 def test_retrieval_scoring_and_citation_constraints(monkeypatch):

@@ -101,7 +101,8 @@ def test_upload_limits_and_job_results(client, analyst_token):
     headers = analyst_token | {"X-Filename": "requirements.txt", "Content-Type": "text/plain"}
     assert client.post(API + "/scans", headers=headers, content=b"x" * 1048577).status_code == 413
     assert client.post(API + "/scans", headers=headers, content=b"-r /secret").status_code == 422
-    response = client.post(API + "/scans", headers=headers, content=b"requests==2.32.4\nanyio>=4.0")
+    manifest = b"requests==2.32.4 \\\n    --hash=sha256:" + b"a" * 64 + b"\nanyio>=4.0\n"
+    response = client.post(API + "/scans", headers=headers, content=manifest)
     assert response.status_code == 202
     assert run_once(external_scan=False)
     items = client.get(API + "/scans/" + response.json()["id"] + "/results", headers=headers).json()["items"]

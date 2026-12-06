@@ -1,6 +1,7 @@
 import json
 import re
 import tomllib
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
 
@@ -15,6 +16,12 @@ from .risk import latest_score
 
 MAX_UPLOAD = 1_048_576
 MAX_DEPENDENCIES = 1500
+PIP_HASH_START = re.compile(r"(?<!\S)--hash(?=[=\s]|$)")
+PIP_HASH_OPTION = re.compile(
+    r"""--hash(?:=|[ \t]+)(?P<quote>['"]?)"""
+    r"(?:sha256:[0-9a-fA-F]{64}|sha384:[0-9a-fA-F]{96}|sha512:[0-9a-fA-F]{128})"
+    r"(?P=quote)"
+)
 SUPPORTED = {
     "package.json",
     "package-lock.json",
@@ -71,6 +78,41 @@ def from_requirement(value: str, relationship: str) -> Dependency:
     return dependency(
         "PyPI", parsed.name, spec, relationship, marker=str(parsed.marker) if parsed.marker else None
     )
+
+
+def requirements_file(content: str) -> Iterator[Dependency]:
+    fragments: list[str] = []
+    start = 1
+    for number, line in enumerate(content.splitlines(), start=1):
+        if not fragments:
+            start = number
+        if not line.lstrip().startswith("#") and (len(line) - len(line.rstrip("\\"))) % 2:
+            fragments.append(line[:-1])
+            continue
+        if fragments:
+            fragments.append(line)
+            line = "".join(fragments)
+            fragments.clear()
+        statement = re.split(r"(?<=\s)#", line.strip(), maxsplit=1)[0].rstrip()
+        if not statement or statement.startswith("#") or statement == "--require-hashes":
+            continue
+        if statement.startswith("-"):
+            raise ValueError(
+                f"Unsupported pip directive on line {start}. Upload a self-contained requirements file."
+            )
+
+        # Peel off validated hash options from the end, preserving quoted markers and URL fragments.
+        end = len(statement)
+        for option in reversed(list(PIP_HASH_START.finditer(statement))):
+            if not PIP_HASH_OPTION.fullmatch(statement[option.start() : end].rstrip()):
+                break
+            end = option.start()
+        try:
+            yield from_requirement(statement[:end].rstrip(), "declared")
+        except ValueError as exc:
+            raise ValueError(f"Unsupported Python requirement on line {start}") from exc
+    if fragments:
+        raise ValueError(f"Unfinished Python requirement starting on line {start}")
 
 
 def manifest_dependencies(data: dict):
@@ -161,8 +203,7 @@ def parse_manifest(filename: str, body: bytes) -> list[dict]:
                 manifest_dependencies(decoded) if filename == "package.json" else lock_dependencies(decoded)
             )
         elif filename == "requirements.txt":
-            lines = (re.split(r"\s+#", line.strip(), maxsplit=1)[0] for line in content.splitlines())
-            rows = (from_requirement(line, "declared") for line in lines if line and not line.startswith("#"))
+            rows = requirements_file(content)
         else:
             decoded = tomllib.loads(content)
             if filename == "pyproject.toml":
