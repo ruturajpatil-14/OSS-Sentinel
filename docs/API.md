@@ -9,7 +9,7 @@ FastAPI publishes OpenAPI at `/openapi.json` and Swagger UI at `/docs`. Applicat
 | Risk | Read the latest explanation or trends. Analysts can request a deterministic reassessment |
 | Scans | Submit a manifest as the raw body with `X-Filename`, list your recent scans, poll status, read results or the graph, import and export CycloneDX, and compare exact versions |
 | Assistant | Search indexed evidence or request cited excerpts. Package, ecosystem and point-in-time filters are supported |
-| Investigations | Queue a job, read steps and the report, request more evidence, approve, dismiss, record false positives or cancel |
+| Investigations | Queue a job, read steps and the report, refresh public OSV evidence for the monitored version, approve, dismiss, record false positives or cancel |
 | Alerts and watchlists | Stream changes, list and acknowledge alerts, and manage a private watchlist |
 | Analytics and system | Summary counts, release and risk trends, model runs, source status, ingestion history, liveness and readiness |
 

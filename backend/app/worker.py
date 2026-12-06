@@ -10,11 +10,14 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from agents.workflow import investigate
-from ingestion.sources import Sources
+from ingestion.pipeline import advisory_evidence, store_evidence
+from ingestion.sources import SourceError, Sources
+from knowledge.retrieval import index_evidence
 
 from .database import engine, now
-from .models import Investigation, Job, Scan, ServiceHeartbeat, uuid
+from .models import Investigation, Job, Package, Scan, ServiceHeartbeat, uuid
 from .rate_limit import prune_expired, shared_enabled
+from .risk import score_package
 from .scanning import assess, permits_advisory_lookup
 
 LOGGER = logging.getLogger("sentinel.worker")
@@ -84,6 +87,35 @@ def locked_job(db: Session, identifier: str, lease: str) -> Job:
     return job
 
 
+def refresh_investigation_evidence(db: Session, package_id: str, identifier: str, lease: str) -> str:
+    package = db.get(Package, package_id)
+    if package is None or package.mode != "public":
+        return "Used the stored evidence for this package."
+    ecosystem, name, version = package.ecosystem, package.name, package.version
+    db.rollback()
+    observed = now()
+    try:
+        with Sources() as sources:
+            advisories = sources.osv(ecosystem, name, version)
+    except (SourceError, ValueError):
+        return "OSV refresh was unavailable. Used the stored evidence."
+    ids, evidence = advisory_evidence(ecosystem, name, version, advisories)
+
+    with db.begin():
+        locked_job(db, identifier, lease)
+        current = db.scalar(select(Package).where(Package.id == package_id).with_for_update())
+        if current is None or current.mode != "public" or current.version != version:
+            return "The monitored package version changed during the refresh."
+        if current.observed_at.replace(tzinfo=observed.tzinfo) > observed:
+            return "A more recent package observation was already available."
+        current.advisory_ids = sorted(ids)
+        current.source_status = current.source_status | {"osv": "ok"}
+        store_evidence(db, current, evidence, observed)
+        score_package(db, current)
+        index_evidence(db, package_id=package_id)
+    return "Refreshed public OSV evidence for the monitored version."
+
+
 def run_once(*, external_scan: bool = True) -> bool:
     item = claim()
     if not item:
@@ -121,6 +153,9 @@ def run_once(*, external_scan: bool = True) -> bool:
                 target = db.get(Investigation, target_id)
                 if target is None:
                     raise StaleLease()
+                if payload.get("refresh_evidence") is True:
+                    summary = refresh_investigation_evidence(db, target.package_id, identifier, lease)
+                    on_step("refresh", summary)
                 result = investigate(db, target, on_step, identifier)
         with Session(engine()) as db, db.begin():
             job = locked_job(db, identifier, lease)

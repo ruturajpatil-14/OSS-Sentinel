@@ -76,7 +76,7 @@ def chunks(body: str) -> list[str]:
     return [" ".join(words[start : start + 120]) for start in range(0, len(words), 100)] if words else []
 
 
-def index_evidence(db: Session) -> int:
+def index_evidence(db: Session, *, package_id: str | None = None) -> int:
     if db.get_bind().dialect.name != "postgresql":
         return 0
     model = embedding_model()
@@ -89,6 +89,8 @@ def index_evidence(db: Session) -> int:
         )
         .params(model=model)
     )
+    if package_id:
+        query = query.where(Evidence.package_id == package_id)
     count = 0
     for row in db.scalars(query.execution_options(yield_per=100)):
         for ordinal, chunk in enumerate(chunks(f"{row.title}. {row.body}")):

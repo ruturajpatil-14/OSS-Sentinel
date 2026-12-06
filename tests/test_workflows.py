@@ -12,7 +12,7 @@ from ingestion.sources import Sources
 API = "/api/v1"
 
 
-def fixture_package():
+def fixture_package(mode="fixture"):
     data = {
         "name": "fixture-package",
         "description": "Registry observation contains defensive evidence.",
@@ -33,7 +33,7 @@ def fixture_package():
         ],
     )
     with Session(engine()) as db, db.begin():
-        package = publish(db, snapshot, now(), "fixture")
+        package = publish(db, snapshot, now(), mode)
         return package.id
 
 
@@ -118,6 +118,30 @@ def test_upload_limits_and_job_results(client, analyst_token):
     assert run_once(external_scan=False)
     items = client.get(API + "/scans/" + response.json()["id"] + "/results", headers=headers).json()["items"]
     assert [row["advisory_status"] for row in items] == ["unavailable", "unresolved"]
+
+
+def test_request_more_refreshes_current_public_advisories(client, analyst_token, monkeypatch):
+    package_id = fixture_package(mode="public")
+    calls = []
+
+    def new_advisory(_sources, ecosystem, name, version):
+        calls.append((ecosystem, name, version))
+        return [{"id": "DEMO-1001", "summary": "Updated public advisory"}]
+
+    monkeypatch.setattr(Sources, "osv", new_advisory)
+    initial = client.post(API + "/investigations", headers=analyst_token, json={"package_id": package_id})
+    assert initial.status_code == 202
+    url = f"{API}/investigations/{initial.json()['id']}"
+    assert run_once()
+    assert not calls
+    queued = client.post(url + "/review", headers=analyst_token, json={"decision": "request_more"})
+    assert queued.status_code == 200 and queued.json()["status"] == "queued"
+    assert run_once()
+    assert calls == [("npm", "fixture-package", "1.0.0")]
+    report = client.get(url + "/report", headers=analyst_token).json()["report"]
+    assert {row["title"] for row in report["citations"] if row["kind"] == "advisory"} == {"DEMO-1001"}
+    steps = client.get(url + "/steps", headers=analyst_token).json()
+    assert [row["name"] for row in steps] == ["refresh", "research", "risk", "report", "validation"]
 
 
 def test_advisory_lookup_consent_and_upgrade_simulation(client, analyst_token, monkeypatch):

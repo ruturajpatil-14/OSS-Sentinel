@@ -29,21 +29,26 @@ def construct(bind, package: Package, on_step, saver=None):
             rows = db.scalars(
                 select(Evidence)
                 .where(Evidence.package_id == package.id)
-                .order_by(Evidence.observed_at.desc(), Evidence.kind)
+                .order_by(Evidence.observed_at.desc(), Evidence.kind, Evidence.id)
                 .limit(300)
             ).all()
         rows = sorted(rows, key=lambda row: {"advisory": 0, "registry": 1}.get(row.kind, 2))
-        selected = [
-            row
-            for row in rows
-            if row.kind not in {"registry", "advisory"} or row.details.get("version") == package.version
-        ][:12]
+        selected: dict[tuple[str, str], Evidence] = {}
+        for row in rows:
+            if row.kind in {"registry", "advisory"} and row.details.get("version") != package.version:
+                continue
+            if row.kind == "advisory" and (row.details.get("group") or row.title) not in package.advisory_ids:
+                continue
+            key = (row.kind, row.title if row.kind in {"registry", "advisory", "nvd"} else row.id)
+            selected.setdefault(key, row)
+            if len(selected) >= 12:
+                break
         missing = [
             key for key in ("osv", "github") if package.source_status.get(key) not in {"ok", "fixture"}
         ]
         if not selected:
             missing.append("evidence")
-        return {"evidence": [citation(row) for row in selected], "missing": missing}
+        return {"evidence": [citation(row) for row in selected.values()], "missing": missing}
 
     def assess(_: State) -> dict:
         on_step("risk", "Read stored risk policy results")

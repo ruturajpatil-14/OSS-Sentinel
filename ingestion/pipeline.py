@@ -209,12 +209,12 @@ def advisory_groups(items: list[dict]) -> list[list[dict]]:
     return [sorted(rows, key=lambda row: row["id"]) for _, rows in groups]
 
 
-def advisory_fixed_versions(snapshot: Snapshot, advisory: dict) -> list[str]:
+def advisory_fixed_versions(ecosystem: str, name: str, observed_version: str, advisory: dict) -> list[str]:
     fixed: set[str] = set()
     affected = advisory.get("affected")
     for item in affected if isinstance(affected, list) else []:
         package = obj(item).get("package")
-        if not isinstance(package, dict) or package.get("ecosystem") != snapshot.ecosystem:
+        if not isinstance(package, dict) or package.get("ecosystem") != ecosystem:
             continue
         spans = item.get("ranges")
         for span in spans if isinstance(spans, list) else []:
@@ -235,36 +235,33 @@ def advisory_fixed_versions(snapshot: Snapshot, advisory: dict) -> list[str]:
                     introduced
                     and key == "fixed"
                     and isinstance(version, str)
-                    and exact_version(snapshot.ecosystem, version)
+                    and exact_version(ecosystem, version)
                 ):
                     interval = {
                         "package": package,
                         "ranges": [{"type": range_type, "events": [introduced, event]}],
                     }
-                    if (
-                        matches_osv(
-                            snapshot.ecosystem, snapshot.name, snapshot.version, {"affected": [interval]}
-                        )
-                        is True
-                    ):
+                    if matches_osv(ecosystem, name, observed_version, {"affected": [interval]}) is True:
                         fixed.add(version)
                 introduced = None
     return sorted(fixed)[:8]
 
 
-def add_advisories(snapshot: Snapshot, advisories: list[dict]) -> None:
+def advisory_evidence(ecosystem: str, name: str, version: str, advisories: list[dict]):
+    identifiers = []
+    evidence = []
     for rows in advisory_groups(advisories):
-        snapshot.advisory_ids.append(rows[0]["id"])
+        identifiers.append(rows[0]["id"])
         for item in rows:
             identifier = item["id"]
-            fixes = advisory_fixed_versions(snapshot, item)
+            fixes = advisory_fixed_versions(ecosystem, name, version, item)
             body = compact(item.get("summary") or "OSV matched this advisory to the selected version.", 1500)
             if fixes:
                 body = compact(
-                    f"OSV lists fixed versions for {snapshot.name} {snapshot.version}: {', '.join(fixes)}. {body}",
+                    f"OSV lists fixed versions for {name} {version}: {', '.join(fixes)}. {body}",
                     1500,
                 )
-            snapshot.evidence.append(
+            evidence.append(
                 (
                     "advisory",
                     identifier,
@@ -274,13 +271,20 @@ def add_advisories(snapshot: Snapshot, advisories: list[dict]) -> None:
                     {
                         "aliases": item.get("aliases", []),
                         "severity": item.get("severity", []),
-                        "version": snapshot.version,
+                        "version": version,
                         "group": rows[0]["id"],
                         "modified": item.get("modified"),
                         **({"fixed_versions": fixes} if fixes else {}),
                     },
                 )
             )
+    return identifiers, evidence
+
+
+def add_advisories(snapshot: Snapshot, advisories: list[dict]) -> None:
+    identifiers, evidence = advisory_evidence(snapshot.ecosystem, snapshot.name, snapshot.version, advisories)
+    snapshot.advisory_ids.extend(identifiers)
+    snapshot.evidence.extend(evidence)
 
 
 def add_github(snapshot: Snapshot, items: list[dict]) -> None:
@@ -545,9 +549,6 @@ def publish(db: Session, snapshot: Snapshot, observed: datetime, mode: str, *, s
             db.add(version)
         version.published_at = release_date
         version.metadata_snapshot = metadata
-    known = dict(
-        db.execute(select(Evidence.fingerprint, Evidence.id).where(Evidence.package_id == package.id)).all()
-    )
     evidence = [
         (
             "registry",
@@ -559,8 +560,18 @@ def publish(db: Session, snapshot: Snapshot, observed: datetime, mode: str, *, s
         ),
         *snapshot.evidence,
     ]
+    store_evidence(db, package, evidence, observed)
+    if score:
+        score_package(db, package)
+    return package
+
+
+def store_evidence(db: Session, package: Package, evidence: list, observed: datetime) -> None:
+    known = dict(
+        db.execute(select(Evidence.fingerprint, Evidence.id).where(Evidence.package_id == package.id)).all()
+    )
     for kind, title, url, body, published, details in evidence:
-        if mode == "fixture":
+        if package.mode == "fixture":
             url = "https://example.invalid/oss-sentinel-fixtures"
         fingerprint = digest(canonical([kind, title, url, body, details]))
         if fingerprint not in known:
@@ -578,13 +589,13 @@ def publish(db: Session, snapshot: Snapshot, observed: datetime, mode: str, *, s
             db.add(row)
             db.flush()
             known[fingerprint] = row.id
-        if kind in {"advisory", "nvd"} and details.get("version") == snapshot.version:
-            record_key = (package.id, snapshot.version, title, kind)
+        if kind in {"advisory", "nvd"} and details.get("version") == package.version:
+            record_key = (package.id, package.version, title, kind)
             match = db.get(AdvisoryMatch, record_key)
             if not match:
                 match = AdvisoryMatch(
                     package_id=package.id,
-                    version=snapshot.version,
+                    version=package.version,
                     advisory_id=title,
                     source=kind,
                     observed_at=observed,
@@ -593,9 +604,6 @@ def publish(db: Session, snapshot: Snapshot, observed: datetime, mode: str, *, s
             match.evidence_id = known[fingerprint]
             match.group_id = details.get("group") or details.get("alias")
     db.flush()
-    if score:
-        score_package(db, package)
-    return package
 
 
 def ingest(

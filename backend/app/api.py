@@ -210,6 +210,8 @@ def vulnerabilities(package_id: str, db: Db, _: CurrentUser):
     )
     items = {}
     for item in records:
+        if item.kind == "advisory" and (item.details.get("group") or item.title) not in row.advisory_ids:
+            continue
         if item.details.get("version") == row.version or (
             item.kind == "nvd" and item.details.get("alias") in row.advisory_ids
         ):
@@ -564,7 +566,7 @@ def review(investigation_id: str, body: ReviewInput, request: Request, db: Db, u
     if body.decision == "request_more":
         row.steps = []
         row.report = None
-        db.add(Job(kind="investigation", target=row.id))
+        db.add(Job(kind="investigation", target=row.id, payload={"refresh_evidence": True}))
     audit(db, request, user, "investigation." + body.decision, row.id)
     status = row.status
     db.commit()
